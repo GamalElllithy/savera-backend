@@ -16,66 +16,55 @@ cp /tmp/Controller.php.bak scaffold/app/Http/Controllers/Controller.php
 cp .env.example scaffold/.env
 cd scaffold
 
-# --- host User model: HasSaveraRole + role/phone fillable (README step 2) ---
-# The scaffold stands in for the host app, so it must be set up the way README
-# step 2 tells a host app to be set up: without role in $fillable a plain
+# --- host User model: written out in full (README step 2) -------------------
+# v7 and v9 both tried to EDIT the scaffold's User model (a regex, then strpos)
+# and both failed at the same step, so this version stops patching: it writes
+# the model the README tells a host app to have. Nothing to anchor on, nothing
+# to miss. role and phone are fillable because without them a plain
 # create(['role' => 'admin']) drops the role silently, the column default
 # 'customer' wins and every admin policy answers false (52997829964).
-#
-# v8 note: in v7 the fillable edit was a regex on the property declaration and
-# it silently did not match (run 63fe6de: lint ok, then "role missing from User
-# $fillable"). The guard caught it, but a regex that misses silently is the wrong
-# tool here. This version uses strpos on the literal declaration and PRINTS what
-# it found, and dumps the model if the anchor is missing, so the next log names
-# the shape instead of leaving us to guess.
-echo "CHECKPOINT: patch host User model"
-cat > /tmp/patch-user.php <<'PHP'
+echo "::notice::CHECKPOINT scaffold created; writing host User model"
+cat > app/Models/User.php <<'PHP'
 <?php
-$f = 'app/Models/User.php';
-$s = file_get_contents($f);
-if ($s === false) {
-    fwrite(STDERR, 'cannot read ' . $f . PHP_EOL);
-    exit(1);
-}
 
-if (! str_contains($s, 'HasSaveraRole')) {
-    $s = str_replace(
-        'use Illuminate\Foundation\Auth\User as Authenticatable;',
-        'use App\Models\Concerns\HasSaveraRole;' . PHP_EOL . 'use Illuminate\Foundation\Auth\User as Authenticatable;',
-        $s
-    );
-    $classPos = strpos($s, 'class User extends Authenticatable');
-    if ($classPos !== false) {
-        $bracePos = strpos($s, '{', $classPos);
-        if ($bracePos !== false) {
-            $s = substr_replace($s, PHP_EOL . '    use HasSaveraRole;', $bracePos + 1, 0);
-        }
+namespace App\Models;
+
+use App\Models\Concerns\HasSaveraRole;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Foundation\Auth\User as Authenticatable;
+use Illuminate\Notifications\Notifiable;
+
+class User extends Authenticatable
+{
+    use HasFactory, HasSaveraRole, Notifiable;
+
+    protected $fillable = [
+        'role',
+        'phone',
+        'name',
+        'email',
+        'password',
+    ];
+
+    protected $hidden = [
+        'password',
+        'remember_token',
+    ];
+
+    protected function casts(): array
+    {
+        return [
+            'email_verified_at' => 'datetime',
+            'password' => 'hashed',
+        ];
     }
 }
-
-$needle = 'protected $fillable = [';
-$p = strpos($s, $needle);
-fwrite(STDERR, 'FILLABLE ANCHOR: ' . ($p === false ? 'NOT FOUND' : 'found at byte ' . $p) . PHP_EOL);
-if ($p !== false && strpos($s, "'role'") === false) {
-    $insert = $needle . PHP_EOL . "        'role'," . PHP_EOL . "        'phone',";
-    $s = substr_replace($s, $insert, $p, strlen($needle));
-}
-
-file_put_contents($f, $s);
-
-if (strpos($s, 'HasSaveraRole') === false || strpos($s, "'role'") === false) {
-    fwrite(STDERR, 'User model still missing the trait or role after patching. First 45 lines:' . PHP_EOL);
-    fwrite(STDERR, implode(PHP_EOL, array_slice(explode(PHP_EOL, $s), 0, 45)) . PHP_EOL);
-    exit(1);
-}
-fwrite(STDERR, 'User model patched: HasSaveraRole present, role/phone in fillable' . PHP_EOL);
 PHP
-php /tmp/patch-user.php
-echo "CHECKPOINT: lint patched User model"
-php -l app/Models/User.php
-echo "CHECKPOINT: assert trait and fillable are in place"
-grep -q 'HasSaveraRole' app/Models/User.php || { echo "HasSaveraRole not applied to app/Models/User.php" >&2; exit 1; }
-grep -q "'role'" app/Models/User.php || { echo "role missing from User fillable - README step 2 not applied" >&2; sed -n '/fillable/,/];/p' app/Models/User.php >&2; exit 1; }
+echo "CHECKPOINT: lint written User model"
+php -l app/Models/User.php || { echo "::error::app/Models/User.php does not lint after being written"; exit 1; }
+grep -q 'HasSaveraRole' app/Models/User.php || { echo "::error::HasSaveraRole missing from the written User model"; exit 1; }
+grep -q "'role'" app/Models/User.php || { echo "::error::role missing from the written User model"; exit 1; }
+echo "::notice::CHECKPOINT User model written with HasSaveraRole and role/phone fillable"
 
 # Fresh Laravel 11+ scaffold ships NO routes/api.php (install:api
 # creates it). The old append created api.php holding only the
@@ -89,8 +78,8 @@ if [ ! -f routes/api.php ]; then
 elif ! grep -q "savera-api" routes/api.php; then
   printf '\n%s\n' "require __DIR__.'/savera-api.php';" >> routes/api.php
 fi
-head -n 1 routes/api.php | grep -qF '<?php' || { echo "routes/api.php does not start with <?php - require would not execute" >&2; exit 1; }
-grep -q "savera-api" routes/api.php || { echo "savera-api require missing in routes/api.php" >&2; exit 1; }
+head -n 1 routes/api.php | grep -qF '<?php' || { echo "::error::routes/api.php does not start with <?php - require would not execute"; exit 1; }
+grep -q "savera-api" routes/api.php || { echo "::error::savera-api require missing in routes/api.php"; exit 1; }
 php -l routes/api.php
 # Laravel 11+ scaffold does not register api routing by default:
 # bootstrap/app.php withRouting has no api: entry, so every
@@ -101,9 +90,10 @@ php -l routes/api.php
 if ! grep -qE '^[[:space:]]*api:[[:space:]]*__DIR__' bootstrap/app.php; then
   sed -i "s|web: __DIR__.'/../routes/web.php',|web: __DIR__.'/../routes/web.php',\n        api: __DIR__.'/../routes/api.php',|" bootstrap/app.php
 fi
-grep -qE '^[[:space:]]*api:[[:space:]]*__DIR__' bootstrap/app.php || { echo "api routing not registered (active api: line missing) in bootstrap/app.php" >&2; exit 1; }
+grep -qE '^[[:space:]]*api:[[:space:]]*__DIR__' bootstrap/app.php || { echo "::error::api routing not registered (active api: line missing) in bootstrap/app.php"; exit 1; }
 php -l bootstrap/app.php
 php artisan key:generate --force
+echo "::notice::CHECKPOINT scaffold key generated, api routing registered"
 
 # back to the repository root for the scaffold-side patches
 cd ..
@@ -115,9 +105,9 @@ for f in $(grep -rl "ck_sessions_expiry" scaffold/database/migrations/ || true);
   sed -i "/ck_sessions_expiry/d" "$f"
   php -l "$f"
   if ! grep -q "expires_at" "$f"; then
-    echo "expires_at column missing after patch in $f - sed removed the column line, not just the CHECK" >&2; exit 1
+    echo "::error::expires_at column missing after patch in $f - sed removed the column line, not just the CHECK"; exit 1
   fi
 done
 if grep -rn "ck_sessions_expiry" scaffold/database/migrations/; then
-  echo "ck_sessions_expiry still present after patch" >&2; exit 1
+  echo "::error::ck_sessions_expiry still present after patch"; exit 1
 fi
