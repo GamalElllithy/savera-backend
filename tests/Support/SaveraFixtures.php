@@ -117,12 +117,17 @@ trait SaveraFixtures
 
     protected function makeUser(string $role = 'customer'): User
     {
-        return User::query()->create([
+        $user = User::query()->create([
             'name' => 'Fixture '.$role,
             'email' => $role.'-'.Str::random(6).'@example.test',
             'password' => Hash::make('fixture-password'),
-            'role' => $role,
         ]);
+        // role may not be in the host User model's $fillable (README step 2);
+        // mass assignment would silently drop it and the DB default
+        // ('customer') would win, so set it explicitly.
+        $user->forceFill(['role' => $role])->save();
+
+        return $user;
     }
 
     /** Create a guest cart through the API and add items. Returns [cartId, token]. */
