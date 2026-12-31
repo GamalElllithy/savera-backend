@@ -15,7 +15,35 @@ cp -a tests/. scaffold/tests/
 cp /tmp/Controller.php.bak scaffold/app/Http/Controllers/Controller.php
 cp .env.example scaffold/.env
 cd scaffold
-php -r '$f="app/Models/User.php"; $s=file_get_contents($f); if (!str_contains($s,"HasSaveraRole")) { $s=str_replace("use Illuminate\\Foundation\\Auth\\User as Authenticatable;", "use App\\Models\\Concerns\\HasSaveraRole;\nuse Illuminate\\Foundation\\Auth\\User as Authenticatable;", $s); $s=preg_replace("/(class User extends Authenticatable\s*\{)/", "$1\n    use HasSaveraRole;", $s, 1); file_put_contents($f,$s); }'
+
+# --- host User model: HasSaveraRole + role/phone fillable (README step 2) ---
+# The scaffold stands in for the host app, so it must be set up the way the
+# README tells a host app to be set up. Both halves matter: without the trait
+# isAdmin() does not exist, and without role in $fillable a plain
+# create(['role' => 'admin']) drops the role silently, the column default
+# 'customer' wins, and every admin policy answers false.
+cat > /tmp/patch-user.php <<'PHP'
+<?php
+$f = 'app/Models/User.php';
+$s = file_get_contents($f);
+if (! str_contains($s, 'HasSaveraRole')) {
+    $s = str_replace(
+        'use Illuminate\Foundation\Auth\User as Authenticatable;',
+        "use App\Models\Concerns\HasSaveraRole;\nuse Illuminate\Foundation\Auth\User as Authenticatable;",
+        $s
+    );
+    $s = preg_replace('/(class User extends Authenticatable\s*\{)/', '\1' . "\n    use HasSaveraRole;", $s, 1);
+}
+if (! str_contains($s, "'role'")) {
+    $s = preg_replace('/protected \$fillable = \[/', "protected \$fillable = [\n        'role',\n        'phone',", $s, 1);
+}
+file_put_contents($f, $s);
+PHP
+php /tmp/patch-user.php
+php -l app/Models/User.php
+grep -q 'HasSaveraRole' app/Models/User.php || { echo "HasSaveraRole not applied to app/Models/User.php" >&2; exit 1; }
+grep -q "'role'" app/Models/User.php || { echo "role missing from User \$fillable - README step 2 not applied" >&2; exit 1; }
+
 # Fresh Laravel 11+ scaffold ships NO routes/api.php (install:api
 # creates it). The old append created api.php holding only the
 # require line with no <?php tag, so Laravel loaded it as plain
