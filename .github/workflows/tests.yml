@@ -50,6 +50,29 @@ jobs:
           php -r '$f="app/Models/User.php"; $s=file_get_contents($f); if (!str_contains($s,"HasSaveraRole")) { $s=str_replace("use Illuminate\\Foundation\\Auth\\User as Authenticatable;", "use App\\Models\\Concerns\\HasSaveraRole;\nuse Illuminate\\Foundation\\Auth\\User as Authenticatable;", $s); $s=preg_replace("/(class User extends Authenticatable\s*\{)/", "$1\n    use HasSaveraRole;", $s, 1); file_put_contents($f,$s); }'
           grep -q "savera-api" routes/api.php 2>/dev/null || echo "require __DIR__.'/savera-api.php';" >> routes/api.php
           php artisan key:generate --force
+      # WARNING / provenance: ck_sessions_expiry comes from the Laravel version
+      # pulled by the scaffold step above (composer create-project), NOT from
+      # the SAVERA package (its migrations are 000001-000007, no sessions).
+      # MySQL 8 rejects that CHECK because expires_at is part of an FK
+      # (SQLSTATE 3820). This patch only makes CI runnable; it is NOT proof
+      # the app is safe to deploy on MySQL 8 with this framework version.
+      # Before first production deploy on MySQL 8, resolve the scaffold
+      # sessions migration properly (framework version or migration fix),
+      # or the same failure will appear at the client.
+      - name: Patch scaffold sessions CHECK for MySQL 8 (scaffold file, not SAVERA)
+        run: |
+          grep -rl "ck_sessions_expiry" scaffold/database/migrations/ || true
+          for f in $(grep -rl "ck_sessions_expiry" scaffold/database/migrations/ || true); do
+            echo "Patching $f"
+            sed -i "/ck_sessions_expiry/d" "$f"
+            php -l "$f"
+            if ! grep -q "expires_at" "$f"; then
+              echo "expires_at column missing after patch in $f - sed removed the column line, not just the CHECK" >&2; exit 1
+            fi
+          done
+          if grep -rn "ck_sessions_expiry" scaffold/database/migrations/; then
+            echo "ck_sessions_expiry still present after patch" >&2; exit 1
+          fi
       - name: Migrate on MySQL 8
         working-directory: scaffold
         run: php artisan migrate --force
