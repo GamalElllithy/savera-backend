@@ -2,7 +2,7 @@
 # SAVERA CI scaffold: builds the Laravel app around the package and makes the
 # scaffold runnable on MySQL 8. Lives in a script, not a YAML run: block, so a
 # paste through a web editor cannot break its indentation.
-set -euo pipefail
+set -euxo pipefail
 
 # --- scaffold Laravel and copy the package in (ends inside scaffold/) ---
 composer create-project laravel/laravel scaffold --no-interaction --prefer-dist
@@ -17,32 +17,65 @@ cp .env.example scaffold/.env
 cd scaffold
 
 # --- host User model: HasSaveraRole + role/phone fillable (README step 2) ---
-# The scaffold stands in for the host app, so it must be set up the way the
-# README tells a host app to be set up. Both halves matter: without the trait
-# isAdmin() does not exist, and without role in $fillable a plain
+# The scaffold stands in for the host app, so it must be set up the way README
+# step 2 tells a host app to be set up: without role in $fillable a plain
 # create(['role' => 'admin']) drops the role silently, the column default
-# 'customer' wins, and every admin policy answers false.
+# 'customer' wins and every admin policy answers false (52997829964).
+#
+# v8 note: in v7 the fillable edit was a regex on the property declaration and
+# it silently did not match (run 63fe6de: lint ok, then "role missing from User
+# $fillable"). The guard caught it, but a regex that misses silently is the wrong
+# tool here. This version uses strpos on the literal declaration and PRINTS what
+# it found, and dumps the model if the anchor is missing, so the next log names
+# the shape instead of leaving us to guess.
+echo "CHECKPOINT: patch host User model"
 cat > /tmp/patch-user.php <<'PHP'
 <?php
 $f = 'app/Models/User.php';
 $s = file_get_contents($f);
+if ($s === false) {
+    fwrite(STDERR, 'cannot read ' . $f . PHP_EOL);
+    exit(1);
+}
+
 if (! str_contains($s, 'HasSaveraRole')) {
     $s = str_replace(
         'use Illuminate\Foundation\Auth\User as Authenticatable;',
-        "use App\Models\Concerns\HasSaveraRole;\nuse Illuminate\Foundation\Auth\User as Authenticatable;",
+        'use App\Models\Concerns\HasSaveraRole;' . PHP_EOL . 'use Illuminate\Foundation\Auth\User as Authenticatable;',
         $s
     );
-    $s = preg_replace('/(class User extends Authenticatable\s*\{)/', '\1' . "\n    use HasSaveraRole;", $s, 1);
+    $classPos = strpos($s, 'class User extends Authenticatable');
+    if ($classPos !== false) {
+        $bracePos = strpos($s, '{', $classPos);
+        if ($bracePos !== false) {
+            $s = substr_replace($s, PHP_EOL . '    use HasSaveraRole;', $bracePos + 1, 0);
+        }
+    }
 }
-if (! str_contains($s, "'role'")) {
-    $s = preg_replace('/protected \$fillable = \[/', "protected \$fillable = [\n        'role',\n        'phone',", $s, 1);
+
+$needle = 'protected $fillable = [';
+$p = strpos($s, $needle);
+fwrite(STDERR, 'FILLABLE ANCHOR: ' . ($p === false ? 'NOT FOUND' : 'found at byte ' . $p) . PHP_EOL);
+if ($p !== false && strpos($s, "'role'") === false) {
+    $insert = $needle . PHP_EOL . "        'role'," . PHP_EOL . "        'phone',";
+    $s = substr_replace($s, $insert, $p, strlen($needle));
 }
+
 file_put_contents($f, $s);
+
+if (strpos($s, 'HasSaveraRole') === false || strpos($s, "'role'") === false) {
+    fwrite(STDERR, 'User model still missing the trait or role after patching. First 45 lines:' . PHP_EOL);
+    fwrite(STDERR, implode(PHP_EOL, array_slice(explode(PHP_EOL, $s), 0, 45)) . PHP_EOL);
+    exit(1);
+}
+fwrite(STDERR, 'User model patched: HasSaveraRole present, role/phone in fillable' . PHP_EOL);
 PHP
 php /tmp/patch-user.php
+echo "CHECKPOINT: lint patched User model"
 php -l app/Models/User.php
+echo "CHECKPOINT: assert trait and fillable are in place"
 grep -q 'HasSaveraRole' app/Models/User.php || { echo "HasSaveraRole not applied to app/Models/User.php" >&2; exit 1; }
-grep -q "'role'" app/Models/User.php || { echo "role missing from User \$fillable - README step 2 not applied" >&2; exit 1; }
+grep -q "'role'" app/Models/User.php || { echo "role missing from User fillable - README step 2 not applied" >&2; sed -n '/fillable/,/];/p' app/Models/User.php >&2; exit 1; }
 
 # Fresh Laravel 11+ scaffold ships NO routes/api.php (install:api
 # creates it). The old append created api.php holding only the
