@@ -48,11 +48,25 @@ jobs:
           cp .env.example scaffold/.env
           cd scaffold
           php -r '$f="app/Models/User.php"; $s=file_get_contents($f); if (!str_contains($s,"HasSaveraRole")) { $s=str_replace("use Illuminate\\Foundation\\Auth\\User as Authenticatable;", "use App\\Models\\Concerns\\HasSaveraRole;\nuse Illuminate\\Foundation\\Auth\\User as Authenticatable;", $s); $s=preg_replace("/(class User extends Authenticatable\s*\{)/", "$1\n    use HasSaveraRole;", $s, 1); file_put_contents($f,$s); }'
-          grep -q "savera-api" routes/api.php 2>/dev/null || echo "require __DIR__.'/savera-api.php';" >> routes/api.php
+          # Fresh Laravel 11+ scaffold ships NO routes/api.php (install:api
+          # creates it). The old append created api.php holding only the
+          # require line with no <?php tag, so Laravel loaded it as plain
+          # text and savera-api.php never executed: api: registered, yet
+          # route:list --path=api/v1 = 0 (tests run #4, commit 107474e).
+          # savera-api.php defines prefix('v1') only and relies on the
+          # default api prefix from api routing, giving /api/v1/*.
+          if [ ! -f routes/api.php ]; then
+            printf '%s\n' '<?php' '' "require __DIR__.'/savera-api.php';" > routes/api.php
+          elif ! grep -q "savera-api" routes/api.php; then
+            printf "\nrequire __DIR__.'/savera-api.php';\n" >> routes/api.php
+          fi
+          head -n 1 routes/api.php | grep -qF '<?php' || { echo "routes/api.php does not start with <?php - require would not execute" >&2; exit 1; }
+          grep -q "savera-api" routes/api.php || { echo "savera-api require missing in routes/api.php" >&2; exit 1; }
+          php -l routes/api.php
           # Laravel 11+ scaffold does not register api routing by default:
-          # routes/api.php exists but bootstrap/app.php withRouting has no
-          # api: entry, so every /api/v1/* route 404s (run 52986206552:
-          # 37 failed, 35 of them 404). Register it, fail loudly if absent.
+          # bootstrap/app.php withRouting has no api: entry, so every
+          # /api/v1/* route 404s (run 52986206552: 37 failed, 35 of them
+          # 404). Register it, fail loudly if absent.
           # Guard must match an ACTIVE api: line, not a commented one
           # (some scaffold versions ship "// api: ..." commented out).
           if ! grep -qE '^[[:space:]]*api:[[:space:]]*__DIR__' bootstrap/app.php; then
@@ -93,10 +107,26 @@ jobs:
       - name: Verify api/v1 routes are registered (fail loudly, not 35x 404)
         working-directory: scaffold
         run: |
-          count=$(php artisan route:list --path=api/v1 --json | php -r '$r=json_decode(stream_get_contents(STDIN),true); echo is_array($r)?count($r):0;')
-          echo "api/v1 routes registered: $count"
-          if [ "$count" -eq 0 ]; then
-            echo "No api/v1 routes registered - api routing missing in bootstrap/app.php" >&2; exit 1
+          # 15 routes are defined in routes/savera-api.php (spec §6). Fail
+          # loudly on each distinct state: route:list errored, output not JSON
+          # (stray text printed by a tagless routes file), zero routes, or
+          # PARTIAL registration - which would otherwise resurface later as
+          # scattered 404s in the suite instead of one honest failure here.
+          php artisan route:list --path=api/v1 --json > /tmp/routes.json || { echo "php artisan route:list failed" >&2; exit 1; }
+          count=$(php -r '$r=json_decode(file_get_contents("/tmp/routes.json"),true); echo is_array($r)?count($r):-1;')
+          total=$(php artisan route:list --json | php -r '$r=json_decode(stream_get_contents(STDIN),true); echo is_array($r)?count($r):-1;')
+          echo "api/v1 routes registered: $count | all routes: $total"
+          if [ "$count" -eq -1 ]; then
+            echo "route:list --json output is not JSON - a routes file is printing text instead of registering routes" >&2
+            head -c 300 /tmp/routes.json >&2; echo >&2
+            cat routes/api.php >&2 || true
+            exit 1
+          fi
+          if [ "$count" -lt 15 ]; then
+            echo "Expected 15 api/v1 routes, got $count (all routes: $total) - dumping for diagnosis" >&2
+            cat routes/api.php >&2 || true
+            php artisan route:list >&2 || true
+            exit 1
           fi
       - name: Run SAVERA tests
         working-directory: scaffold
