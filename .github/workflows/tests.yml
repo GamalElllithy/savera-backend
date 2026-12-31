@@ -108,31 +108,31 @@ jobs:
         working-directory: scaffold
         run: |
           count=$(php artisan route:list --path=api/v1 --json | php -r '$r=json_decode(stream_get_contents(STDIN),true); echo is_array($r)?count($r):-1;')
-    echo "api/v1 routes registered: $count (expected 15)"
-          if [ "$count" -eq -1 ]; then
-            echo "route:list output was not JSON - route:list itself failed, not a route-count problem" >&2
-            php artisan route:list --path=api/v1 >&2 || true
-            exit 1
-          fi
-          if [ "$count" -lt 15 ]; then
-            echo "Fewer than 15 api/v1 routes registered - dumping routes/api.php and full route list for diagnosis" >&2
-            cat routes/api.php >&2 || true
-            php artisan route:list >&2 || true
-            exit 1
-          fi
-      - name: Verify StartSession on auth/login (session actually on the route)
-        working-directory: scaffold
-        run: |
-          php artisan route:list --path=api/v1 --json > /tmp/routes.json
-          php -r '$r=json_decode(file_get_contents("/tmp/routes.json"),true);
-          if(!is_array($r)){fwrite(STDERR,"route:list output is not JSON\n");exit(1);}
-          $ok=false;
-          foreach($r as $x){ if(str_contains($x["uri"],"auth/login")){
-            if(!str_contains(implode(",",(array)$x["middleware"]),"StartSession")){
-              fwrite(STDERR,"auth/login missing StartSession\n");exit(1);}
-            $ok=true; } }
-          if(!$ok){fwrite(STDERR,"auth/login route not found\n");exit(1);}
-          echo "StartSession on auth/login ok\n";'
+          echo "api/v1 routes registered: $count (expected 15)"
+                if [ "$count" -eq -1 ]; then
+                  echo "route:list output was not JSON - route:list itself failed, not a route-count problem" >&2
+                  php artisan route:list --path=api/v1 >&2 || true
+                  exit 1
+                fi
+                if [ "$count" -lt 15 ]; then
+                  echo "Fewer than 15 api/v1 routes registered - dumping routes/api.php and full route list for diagnosis" >&2
+                  cat routes/api.php >&2 || true
+                  php artisan route:list >&2 || true
+                  exit 1
+                fi
+            - name: Verify StartSession on auth/login (session actually on the route)
+              working-directory: scaffold
+              run: |
+                php artisan route:list --path=api/v1 --json > /tmp/routes.json
+                php -r '$r=json_decode(file_get_contents("/tmp/routes.json"),true);
+                if(!is_array($r)){fwrite(STDERR,"route:list output is not JSON\n");exit(1);}
+                $ok=false;
+                foreach($r as $x){ if(str_contains($x["uri"],"auth/login")){
+                  if(!str_contains(implode(",",(array)$x["middleware"]),"StartSession")){
+                    fwrite(STDERR,"auth/login missing StartSession\n");exit(1);}
+                  $ok=true; } }
+                if(!$ok){fwrite(STDERR,"auth/login route not found\n");exit(1);}
+                echo "StartSession on auth/login ok\n";'
       - name: Run SAVERA tests
         working-directory: scaffold
         run: php artisan test --filter=Savera
