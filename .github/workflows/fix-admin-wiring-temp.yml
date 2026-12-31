@@ -1,0 +1,46 @@
+name: fix-admin-wiring-temp
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fix admin alias wiring in ci-scaffold
+        run: |
+          set -euo pipefail
+          python3 - <<'TRUNC'
+          import pathlib
+          p = pathlib.Path('scripts/ci-scaffold.sh')
+          s = p.read_text()
+          idx = s.index('# SAVERA admin CI wiring')
+          p.write_text(s[:idx].rstrip() + '\n')
+          TRUNC
+          cat >> scripts/ci-scaffold.sh <<'EOS'
+
+          # SAVERA admin CI wiring (PUBLISH-NOTES-ADMIN.md)
+          mkdir -p scaffold/resources scaffold/public
+          if [ -d resources ]; then cp -a resources/. scaffold/resources/; fi
+          if [ -d public ]; then cp -a public/. scaffold/public/; fi
+          grep -q "savera-admin.php" scaffold/routes/web.php || printf "\nrequire __DIR__.'/savera-admin.php';\n" >> scaffold/routes/web.php
+          python3 - <<'PY'
+          import pathlib, re
+          p = pathlib.Path('scaffold/bootstrap/app.php')
+          s = p.read_text()
+          if 'savera.admin' not in s:
+              alias = "        $middleware->alias(['savera.admin' => \\App\\Http\\Middleware\\EnsureSaveraAdmin::class]);\n"
+              pat = r"(->withMiddleware\(function \(Middleware \$middleware\)(?:\s*:\s*void)?\s*\{\n)"
+              s2, n = re.subn(pat, lambda m: m.group(1) + alias, s, count=1)
+              assert n == 1, 'withMiddleware block not found'
+              p.write_text(s2)
+          PY
+          EOS
+          rm .github/workflows/fix-admin-wiring-temp.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --stat
+          git commit -m "Fix SAVERA admin middleware alias wiring in CI scaffold"
+          git push origin HEAD:main
