@@ -137,6 +137,6 @@ jobs:
         working-directory: scaffold
         run: php artisan test --filter=Savera
       - name: Filament routes (informational; no PanelProvider in package)
-        working-directory: scaffold
+      working-directory: scaffold
         continue-on-error: true
         run: php artisan route:list | grep -i filament || true
