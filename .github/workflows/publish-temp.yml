@@ -34,8 +34,8 @@ jobs:
           for f in .github/workflows/*.yml .github/workflows/*.yaml; do
             [ -e "$f" ] || continue
             case "$f" in *publish-temp.yml) continue;; esac
-            mv "$f" "$f.txt"
-            echo "Staged workflow for web rename: $f.txt"
+            mv "$f" "./$(basename "$f").txt"
+            echo "Staged workflow for web move: $(basename "$f").txt"
           done
           rm -f savera-backend-corrected.zip
           git config user.name "github-actions[bot]"
