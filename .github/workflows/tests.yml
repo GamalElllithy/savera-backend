@@ -49,6 +49,17 @@ jobs:
           cd scaffold
           php -r '$f="app/Models/User.php"; $s=file_get_contents($f); if (!str_contains($s,"HasSaveraRole")) { $s=str_replace("use Illuminate\\Foundation\\Auth\\User as Authenticatable;", "use App\\Models\\Concerns\\HasSaveraRole;\nuse Illuminate\\Foundation\\Auth\\User as Authenticatable;", $s); $s=preg_replace("/(class User extends Authenticatable\s*\{)/", "$1\n    use HasSaveraRole;", $s, 1); file_put_contents($f,$s); }'
           grep -q "savera-api" routes/api.php 2>/dev/null || echo "require __DIR__.'/savera-api.php';" >> routes/api.php
+          # Laravel 11+ scaffold does not register api routing by default:
+          # routes/api.php exists but bootstrap/app.php withRouting has no
+          # api: entry, so every /api/v1/* route 404s (run 52986206552:
+          # 37 failed, 35 of them 404). Register it, fail loudly if absent.
+          # Guard must match an ACTIVE api: line, not a commented one
+          # (some scaffold versions ship "// api: ..." commented out).
+          if ! grep -qE '^[[:space:]]*api:[[:space:]]*__DIR__' bootstrap/app.php; then
+            sed -i "s|web: __DIR__.'/../routes/web.php',|web: __DIR__.'/../routes/web.php',\n        api: __DIR__.'/../routes/api.php',|" bootstrap/app.php
+          fi
+          grep -qE '^[[:space:]]*api:[[:space:]]*__DIR__' bootstrap/app.php || { echo "api routing not registered (active api: line missing) in bootstrap/app.php" >&2; exit 1; }
+          php -l bootstrap/app.php
           php artisan key:generate --force
       # WARNING / provenance: ck_sessions_expiry comes from the Laravel version
       # pulled by the scaffold step above (composer create-project), NOT from
@@ -79,6 +90,14 @@ jobs:
       - name: Check append-only trigger exists
         run: |
           mysql -h 127.0.0.1 -uroot -proot -N -e "SELECT TRIGGER_NAME, EVENT_MANIPULATION FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA='savera_test' AND EVENT_OBJECT_TABLE='stock_movements';"
+      - name: Verify api/v1 routes are registered (fail loudly, not 35x 404)
+        working-directory: scaffold
+        run: |
+          count=$(php artisan route:list --path=api/v1 --json | php -r '$r=json_decode(stream_get_contents(STDIN),true); echo is_array($r)?count($r):0;')
+          echo "api/v1 routes registered: $count"
+          if [ "$count" -eq 0 ]; then
+            echo "No api/v1 routes registered - api routing missing in bootstrap/app.php" >&2; exit 1
+          fi
       - name: Run SAVERA tests
         working-directory: scaffold
         run: php artisan test --filter=Savera
