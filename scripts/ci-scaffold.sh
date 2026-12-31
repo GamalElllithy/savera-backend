@@ -118,12 +118,13 @@ if [ -d resources ]; then cp -a resources/. scaffold/resources/; fi
 if [ -d public ]; then cp -a public/. scaffold/public/; fi
 grep -q "savera-admin.php" scaffold/routes/web.php || printf "\nrequire __DIR__.'/savera-admin.php';\n" >> scaffold/routes/web.php
 python3 - <<'PY'
-import pathlib
+import pathlib, re
 p = pathlib.Path('scaffold/bootstrap/app.php')
 s = p.read_text()
 if 'savera.admin' not in s:
-    old = "->withMiddleware(function (Middleware $middleware): void {\n    })"
-    new = "->withMiddleware(function (Middleware $middleware): void {\n        $middleware->alias(['savera.admin' => \\App\\Http\\Middleware\\EnsureSaveraAdmin::class]);\n    })"
-    assert old in s, 'withMiddleware block not found'
-    p.write_text(s.replace(old, new))
+    alias = "        $middleware->alias(['savera.admin' => \\App\\Http\\Middleware\\EnsureSaveraAdmin::class]);\n"
+    pat = r"(->withMiddleware\(function \(Middleware \$middleware\)(?:\s*:\s*void)?\s*\{\n)"
+    s2, n = re.subn(pat, lambda m: m.group(1) + alias, s, count=1)
+    assert n == 1, 'withMiddleware block not found'
+    p.write_text(s2)
 PY
