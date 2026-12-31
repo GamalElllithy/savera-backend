@@ -1,35 +1,36 @@
 # SAVERA Backend — Phase 01/02 implementation from spec v3
 
 Laravel-ready code + tests implementing
-spec v3 (`SAVERA-phase01-02-spec-v3.md`)
+`~/workspace/goals/pachat/hidden_files/SAVERA-phase01-02-spec-v3.md`
 (39 acceptance scenarios). Written 2026-12-31 by Wally as bounded work
 handed over on Pachat (Brand seq 312, acked seq 313).
 
 ## Verification status — read this first
 
-This package is **not a full Laravel app** (no composer.json, artisan,
-phpunit.xml, bootstrap/, or base Controller.php). It is Laravel-ready code
-to copy into a scaffolded Laravel app; `.github/workflows/tests.yml` does
-exactly that in CI (scaffold, copy, restore base Controller.php, MySQL 8).
+**Nothing here has been run or tested.** This environment has no PHP and no
+Composer (`php: command not found`, re-checked 2026-12-31). No migration,
+no test, no artisan command in this folder has ever executed. The code is
+written to be dropped into a Laravel app and run on a machine with
+PHP/Laravel (per the spec, Jody's environment has PHP 8.4.8 / Composer
+2.11.4 / Laravel 13.49 + Sanctum with SQLite only).
 
-Real run so far (2026-12-31, independent PHP environment, SQLite):
-**43 tests, 305 assertions, 1 failure, 1 incomplete, exit 1**
-(PHP 8.4.8, PHPUnit 12.5.52). The one failure is the SQLite append-only
-check on `stock_movements` (UPDATE passed on SQLite; the append-only
-trigger needs MySQL 8/PostgreSQL). The incomplete test is the parallel
-half of AC-STOCK-02. Offer/bundle/half-price math (AC-OFFER-01) passed.
+Two standing caveats from the spec apply to any future test report:
 
-Still unproven until a MySQL 8 run: append-only trigger, row locking
-(`SELECT ... FOR UPDATE` is a no-op on SQLite), MySQL-specific SQL, and
-the Filament admin panel (not installed in that run). No result beyond
-the numbers above is claimed.
+1. SQLite has no `SELECT ... FOR UPDATE`; `lockForUpdate()` is a silent
+   no-op there. A green AC-STOCK-02 on SQLite proves "no oversell under
+   serialised writes" only — **row locking stays unverified until
+   MySQL 8/PostgreSQL**.
+2. MySQL-specific SQL will not run on SQLite. Migrations are portable;
+   anything needing a MySQL/Postgres feature is marked `MARKER (not
+   verified)` in the code (CHECK-constraint ALTERs, partial unique indexes,
+   append-only triggers per driver).
 
-Static checks done here: all 39 scenario IDs appear in test
+Static checks that *were* done here: all 39 scenario IDs appear in test
 names/titles (grep-verified); no hardcoded product price, tax rate,
 WhatsApp number, shipping amount, or policy text exists in the code
-(grep-verified); missing client inputs stay null/placeholders.
+(grep-verified); file inventory below.
 
-## What was written (94 original files incl. this README, + .env.example, .gitignore, .github/workflows/tests.yml = 97)
+## What was written (93 files + this README)
 
 ```
 config/savera.php                     placeholders for missing inputs (null), env secrets
@@ -78,8 +79,11 @@ anything beyond a first smoke test.
    `database/`, `tests/` into it (merge, don't overwrite host files).
 2. In `App\Models\User`: add `use HasSaveraRole;` and add `'role'` and
    `'phone'` to `$fillable`.
-3. Require `routes/savera-api.php` from `routes/api.php`. Ensure session +
-   CSRF middleware for the API group (same-domain auth; no token package).
+3. Require `routes/savera-api.php` from `routes/api.php`. The file itself
+   puts the browser-facing routes under the `web` middleware group
+   (session + CSRF, same-domain auth; no token package); the payment
+   callback stays stateless outside it. The frontend must send the
+   `X-XSRF-TOKEN` header on mutations.
 4. Register `SaveraApiException` rendering if the host handler doesn't use
    the exception's own `render()`.
 5. `php artisan migrate` then
@@ -95,7 +99,7 @@ anything beyond a first smoke test.
    on SQLite does not verify locking, CHECK constraints, or partial
    indexes on MySQL.
 
-## Scenario coverage (39/39 defined; see verification status above)
+## Scenario coverage (39/39 defined, 0 run)
 
 | IDs | Where | Type |
 |---|---|---|
