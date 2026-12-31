@@ -33,13 +33,15 @@ jobs:
           tools: composer:v2
       - name: Scaffold Laravel, copy the package in, patch scaffold sessions
         run: bash scripts/ci-scaffold.sh
+      - name: Verify role/phone are fillable on the host User model (README step 2)
+        run: bash scripts/ci-checks.sh fillable
       - name: Migrate on MySQL 8
         run: cd scaffold && php artisan migrate --force
       - name: Check append-only trigger exists
         run: mysql -h 127.0.0.1 -uroot -proot -N -e "SELECT TRIGGER_NAME, EVENT_MANIPULATION FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA='savera_test' AND EVENT_OBJECT_TABLE='stock_movements';"
       - name: Verify api/v1 routes are registered (fail loudly, not 35x 404)
         run: bash scripts/ci-checks.sh routes
-      - name: Verify StartSession on auth/login (session actually on the route)
+      - name: Diagnose StartSession on auth/login (informational; the suite is the real gate)
         run: bash scripts/ci-checks.sh session
       - name: Run SAVERA tests
         run: cd scaffold && php artisan test --filter=Savera
