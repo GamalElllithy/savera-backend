@@ -1,0 +1,48 @@
+name: Publish temporary package
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'savera-backend-corrected.zip'
+permissions:
+  contents: write
+  actions: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Unzip and publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -f savera-backend-corrected.zip
+          rm -rf /tmp/savera-extract
+          mkdir -p /tmp/savera-extract
+          unzip -q savera-backend-corrected.zip -d /tmp/savera-extract
+          src=/tmp/savera-extract
+          entries=$(find "$src" -mindepth 1 -maxdepth 1 | wc -l)
+          if [ "$entries" -eq 1 ]; then
+            only=$(find "$src" -mindepth 1 -maxdepth 1 -type d)
+            if [ -n "$only" ]; then src="$only"; fi
+          fi
+          echo "Source: $src"
+          echo "Files: $(find "$src" -type f | wc -l)"
+          rm -rf "$src/.git"
+          cp -a "$src"/. ./
+          rm -f savera-backend-corrected.zip .github/workflows/publish-temp.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short
+          git commit -m "Publish SAVERA backend: Laravel package + MySQL 8 tests"
+          git push
+          for i in 1 2 3 4 5 6; do
+            if gh workflow run tests.yml --ref main; then echo "Dispatched tests.yml"; break; fi
+            echo "Dispatch attempt $i failed; retrying"
+            sleep 5
+          done
+          true
