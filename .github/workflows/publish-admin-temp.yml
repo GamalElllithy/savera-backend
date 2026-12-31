@@ -1,0 +1,43 @@
+name: publish-admin-temp
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unzip admin package and wire CI
+        run: |
+          set -euo pipefail
+          unzip -o savera-admin-publish.zip
+          test -f routes/savera-admin.php
+          test -f app/Http/Middleware/EnsureSaveraAdmin.php
+          if ! grep -q "savera-admin.php" scripts/ci-scaffold.sh; then
+          cat >> scripts/ci-scaffold.sh <<'EOS'
+
+          # SAVERA admin CI wiring (PUBLISH-NOTES-ADMIN.md)
+          mkdir -p scaffold/resources scaffold/public
+          if [ -d resources ]; then cp -a resources/. scaffold/resources/; fi
+          if [ -d public ]; then cp -a public/. scaffold/public/; fi
+          grep -q "savera-admin.php" scaffold/routes/web.php || printf "\nrequire __DIR__.'/savera-admin.php';\n" >> scaffold/routes/web.php
+          python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path('scaffold/bootstrap/app.php')
+          s = p.read_text()
+          if 'savera.admin' not in s:
+              old = "->withMiddleware(function (Middleware $middleware): void {\n    })"
+              new = "->withMiddleware(function (Middleware $middleware): void {\n        $middleware->alias(['savera.admin' => \\App\\Http\\Middleware\\EnsureSaveraAdmin::class]);\n    })"
+              assert old in s, 'withMiddleware block not found'
+              p.write_text(s.replace(old, new))
+          PY
+          EOS
+          fi
+          rm savera-admin-publish.zip .github/workflows/publish-admin-temp.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short
+          git commit -m "Publish SAVERA admin package"
+          git push origin HEAD:main
