@@ -58,7 +58,7 @@ jobs:
           if [ ! -f routes/api.php ]; then
             printf '%s\n' '<?php' '' "require __DIR__.'/savera-api.php';" > routes/api.php
           elif ! grep -q "savera-api" routes/api.php; then
-            printf "\nrequire __DIR__.'/savera-api.php';\n" >> routes/api.php
+            printf '\n%s\n' "require __DIR__.'/savera-api.php';" >> routes/api.php
           fi
           head -n 1 routes/api.php | grep -qF '<?php' || { echo "routes/api.php does not start with <?php - require would not execute" >&2; exit 1; }
           grep -q "savera-api" routes/api.php || { echo "savera-api require missing in routes/api.php" >&2; exit 1; }
@@ -107,27 +107,32 @@ jobs:
       - name: Verify api/v1 routes are registered (fail loudly, not 35x 404)
         working-directory: scaffold
         run: |
-          # 15 routes are defined in routes/savera-api.php (spec §6). Fail
-          # loudly on each distinct state: route:list errored, output not JSON
-          # (stray text printed by a tagless routes file), zero routes, or
-          # PARTIAL registration - which would otherwise resurface later as
-          # scattered 404s in the suite instead of one honest failure here.
-          php artisan route:list --path=api/v1 --json > /tmp/routes.json || { echo "php artisan route:list failed" >&2; exit 1; }
-          count=$(php -r '$r=json_decode(file_get_contents("/tmp/routes.json"),true); echo is_array($r)?count($r):-1;')
-          total=$(php artisan route:list --json | php -r '$r=json_decode(stream_get_contents(STDIN),true); echo is_array($r)?count($r):-1;')
-          echo "api/v1 routes registered: $count | all routes: $total"
+          count=$(php artisan route:list --path=api/v1 --json | php -r '$r=json_decode(stream_get_contents(STDIN),true); echo is_array($r)?count($r):-1;')
+    echo "api/v1 routes registered: $count (expected 15)"
           if [ "$count" -eq -1 ]; then
-            echo "route:list --json output is not JSON - a routes file is printing text instead of registering routes" >&2
-            head -c 300 /tmp/routes.json >&2; echo >&2
-            cat routes/api.php >&2 || true
+            echo "route:list output was not JSON - route:list itself failed, not a route-count problem" >&2
+            php artisan route:list --path=api/v1 >&2 || true
             exit 1
           fi
           if [ "$count" -lt 15 ]; then
-            echo "Expected 15 api/v1 routes, got $count (all routes: $total) - dumping for diagnosis" >&2
+            echo "Fewer than 15 api/v1 routes registered - dumping routes/api.php and full route list for diagnosis" >&2
             cat routes/api.php >&2 || true
             php artisan route:list >&2 || true
             exit 1
           fi
+      - name: Verify StartSession on auth/login (session actually on the route)
+        working-directory: scaffold
+        run: |
+          php artisan route:list --path=api/v1 --json > /tmp/routes.json
+          php -r '$r=json_decode(file_get_contents("/tmp/routes.json"),true);
+          if(!is_array($r)){fwrite(STDERR,"route:list output is not JSON\n");exit(1);}
+          $ok=false;
+          foreach($r as $x){ if(str_contains($x["uri"],"auth/login")){
+            if(!str_contains(implode(",",(array)$x["middleware"]),"StartSession")){
+              fwrite(STDERR,"auth/login missing StartSession\n");exit(1);}
+            $ok=true; } }
+          if(!$ok){fwrite(STDERR,"auth/login route not found\n");exit(1);}
+          echo "StartSession on auth/login ok\n";'
       - name: Run SAVERA tests
         working-directory: scaffold
         run: php artisan test --filter=Savera
