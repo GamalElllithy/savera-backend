@@ -134,9 +134,9 @@ jobs:
                   if(!$ok){fwrite(STDERR,"auth/login route not found\n");exit(1);}
                   echo "StartSession on auth/login ok\n";'
         - name: Run SAVERA tests
-          working-directory: scaffold
-          run: php artisan test --filter=Savera
-        - name: Filament routes (informational; no PanelProvider in package)
-          working-directory: scaffold
-          continue-on-error: true
-          run: php artisan route:list | grep -i filament || true
+            working-directory: scaffold
+            run: php artisan test --filter=Savera
+          - name: Filament routes (informational; no PanelProvider in package)
+        working-directory: scaffold
+        continue-on-error: true
+        run: php artisan route:list | grep -i filament || true
