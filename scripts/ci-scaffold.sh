@@ -111,3 +111,19 @@ done
 if grep -rn "ck_sessions_expiry" scaffold/database/migrations/; then
   echo "::error::ck_sessions_expiry still present after patch"; exit 1
 fi
+
+# SAVERA admin CI wiring (PUBLISH-NOTES-ADMIN.md)
+mkdir -p scaffold/resources scaffold/public
+if [ -d resources ]; then cp -a resources/. scaffold/resources/; fi
+if [ -d public ]; then cp -a public/. scaffold/public/; fi
+grep -q "savera-admin.php" scaffold/routes/web.php || printf "\nrequire __DIR__.'/savera-admin.php';\n" >> scaffold/routes/web.php
+python3 - <<'PY'
+import pathlib
+p = pathlib.Path('scaffold/bootstrap/app.php')
+s = p.read_text()
+if 'savera.admin' not in s:
+    old = "->withMiddleware(function (Middleware $middleware): void {\n    })"
+    new = "->withMiddleware(function (Middleware $middleware): void {\n        $middleware->alias(['savera.admin' => \\App\\Http\\Middleware\\EnsureSaveraAdmin::class]);\n    })"
+    assert old in s, 'withMiddleware block not found'
+    p.write_text(s.replace(old, new))
+PY
