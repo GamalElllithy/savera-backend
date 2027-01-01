@@ -255,6 +255,11 @@ class FinderNoFamilyFilterTest extends TestCase
             'hero_image_url' => 'https://example.test/fixture-hero.jpg',
             'hero_image_source' => 'Fixture source (test only)',
             'hero_image_licence' => 'Fixture licence (test only)',
+            // Hero alt text in both languages is part of the publish
+            // gate (World::REASON_HERO_ALT_MISSING); fixture must
+            // supply it like WorldsTest::makeWorld does.
+            'hero_image_alt_ar' => 'نص بديل تجريبي',
+            'hero_image_alt_en' => 'Fixture hero alt text',
             'status' => 'draft',
         ]);
         $world->products()->attach($product->id, ['sort_order' => 0]);

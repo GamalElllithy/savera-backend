@@ -198,8 +198,16 @@ trait SaveraFixtures
 
     protected function quoteFingerprint(string $cartId, string $token): string
     {
+        // Quote with the same governorate confirmPayload() confirms
+        // with (README: "the frontend must quote with the same
+        // governorate it confirms with"). Quoting governorate-less
+        // prices shipping as unknown; once a recorded rate exists,
+        // confirm recomputes with the rate and correctly refuses
+        // 409 PRICE_CHANGED — that refusal is the security contract,
+        // so the fixture, not the code, was wrong. With no recorded
+        // rate shipping stays honestly unknown either way.
         return $this->withHeader('X-Cart-Token', $token)
-            ->postJson("/api/v1/carts/{$cartId}/quote")
+            ->postJson("/api/v1/carts/{$cartId}/quote", ['governorate' => 'القاهرة'])
             ->assertOk()
             ->json('data.fingerprint');
     }

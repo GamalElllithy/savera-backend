@@ -22,9 +22,13 @@ class ApiContractTest extends TestCase
 
     public function test_AC_API_01_empty_list_returns_200_empty_array(): void
     {
-        $this->getJson('/api/v1/products')
+        // PHASE 05 responses echo the resolved locale alongside data
+        // (docs/phase05-api.md); pin ?locale=ar because the test
+        // client sends Accept-Language: en by default, which the
+        // resolver correctly honours ahead of the ar default.
+        $this->getJson('/api/v1/products?locale=ar')
             ->assertOk()
-            ->assertExactJson(['data' => []]);
+            ->assertExactJson(['data' => [], 'locale' => 'ar']);
     }
 
     public function test_AC_API_02_rate_limit_429_retry_after_no_state_change(): void

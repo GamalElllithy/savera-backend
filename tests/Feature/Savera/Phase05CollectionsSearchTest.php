@@ -40,7 +40,8 @@ class Phase05CollectionsSearchTest extends TestCase
 
     public function test_collections_index_empty_is_200_empty_array(): void
     {
-        $this->getJson('/api/v1/collections')
+        // Pin locale: test client Accept-Language is en by default.
+        $this->getJson('/api/v1/collections?locale=ar')
             ->assertOk()
             ->assertJsonPath('data', [])
             ->assertJsonPath('locale', 'ar');
@@ -214,7 +215,13 @@ class Phase05CollectionsSearchTest extends TestCase
             'product_id' => $product->id, 'locale' => 'ar',
             'name' => 'عطر تجريبي', 'notes' => 'مسك تجريبي',
         ]);
-        $other = $this->makeProduct(['name_ar' => 'منتج آخر', 'name_en' => 'Other Thing']);
+        // description_ar must also differ: makeProduct's default
+        // 'وصف تجريبي' itself matches the 'تجريبي' search term
+        // (search covers description_ar), which made total 2.
+        $other = $this->makeProduct([
+            'name_ar' => 'منتج آخر', 'name_en' => 'Other Thing',
+            'description_ar' => 'وصف آخر مختلف',
+        ]);
         $this->makeVariant($other);
 
         foreach (['تجريبي', 'Fixture Perfume', 'مسك', 'FIXTURE-SKU-1'] as $term) {

@@ -101,7 +101,9 @@ class WorldsTest extends TestCase
         $this->assertSame(0, World::query()->count());
         $this->assertSame(0, DB::table('world_product')->count());
 
-        $this->getJson('/api/v1/worlds')
+        // Pin locale: test client Accept-Language is en by default,
+        // and the resolver correctly honours it over the ar default.
+        $this->getJson('/api/v1/worlds?locale=ar')
             ->assertOk()
             ->assertJsonPath('data', [])
             ->assertJsonPath('locale', 'ar');
@@ -134,7 +136,9 @@ class WorldsTest extends TestCase
             ->assertJsonPath('data.0.hero_image_licence', 'Fixture licence (test only)')
             ->assertJsonPath('data.0.products_count', 1);
 
-        $this->getJson("/api/v1/worlds/{$world->slug}")
+        // Pin ar: unpinned, the test client Accept-Language (en)
+        // correctly yields the English exact-locale title.
+        $this->getJson("/api/v1/worlds/{$world->slug}?locale=ar")
             ->assertOk()
             ->assertJsonPath('data.title', 'عالم تجريبي')
             ->assertJsonCount(1, 'data.products');

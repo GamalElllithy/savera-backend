@@ -330,7 +330,15 @@ class CheckoutService
                     ->where('cart_id', $cart->id)->where('status', 'active')
                     ->update(['status' => 'converted', 'order_id' => $order->id]);
 
-                return $order->fresh(['items', 'adjustments']);
+                $fresh = $order->fresh(['items', 'adjustments']);
+                // fresh() re-reads the row, so the new instance loses
+                // wasRecentlyCreated; restore it or CheckoutController
+                // flags this first confirm as an idempotent replay
+                // (X-Idempotency-Replayed) — only true replays, which
+                // return the pre-existing order above, carry that header.
+                $fresh->wasRecentlyCreated = true;
+
+                return $fresh;
             });
         } catch (QueryException $e) {
             // Concurrent confirm with the same scoped idempotency key won
