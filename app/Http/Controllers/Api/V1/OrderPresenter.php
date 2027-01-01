@@ -15,7 +15,7 @@ final class OrderPresenter
 {
     public static function present(Order $order): array
     {
-        $order->loadMissing(['items', 'adjustments']);
+        $order->loadMissing(['items', 'adjustments', 'statusHistory']);
         $shippingKnown = $order->shipping_amount !== null;
 
         return [
@@ -23,6 +23,9 @@ final class OrderPresenter
             'order_number' => $order->order_number,
             'status' => $order->status,
             'payment_status' => $order->payment_status,
+            // Null = not recorded yet (commerce slice); never guessed.
+            'payment_method' => $order->payment_method,
+            'delivery_method' => $order->delivery_method,
             'next_step_ar' => $order->status === 'pending_confirmation'
                 ? 'طلبك وصل وبانتظار التأكيد من البراند. لسه ما فيش دفع تم.'
                 : null,
@@ -51,8 +54,18 @@ final class OrderPresenter
             'shipping_text' => $shippingKnown ? null : ShippingService::UNKNOWN_TEXT,
             'grand_total' => $order->grand_total !== null ? Money::normalize((string) $order->grand_total) : null,
             'grand_total_is_final' => $shippingKnown && $order->grand_total !== null,
-            'grand_total_text' => $shippingKnown ? null : ShippingService::GRAND_TOTAL_NOT_FINAL_TEXT,
+            'grand_total_text' => $shippingKnown ? null : ($order->delivery_method === 'pickup'
+                ? ShippingService::PICKUP_GRAND_TOTAL_NOT_FINAL_TEXT
+                : ShippingService::GRAND_TOTAL_NOT_FINAL_TEXT),
             'placed_at' => $order->placed_at?->toIso8601String(),
+            // Empty for orders placed before PHASE 05 — never back-filled
+            // with invented timestamps. Actor ids are not exposed.
+            'status_history' => $order->statusHistory->map(fn ($h) => [
+                'from_status' => $h->from_status,
+                'to_status' => $h->to_status,
+                'note' => $h->note,
+                'created_at' => $h->created_at?->toIso8601String(),
+            ])->values(),
         ];
     }
 }

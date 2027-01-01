@@ -11,6 +11,7 @@ use App\Services\QuoteService;
 use App\Services\StockService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 class CartController extends Controller
 {
@@ -123,6 +124,13 @@ class CartController extends Controller
         $this->rejectClientMoneyFields($request);
         $validated = $request->validate([
             'governorate' => ['sometimes', 'nullable', 'string', 'max:120'],
+            // Fulfilment selection for the quote (checkout-wiring
+            // slice): omitted = legacy delivery-computed quote;
+            // 'pickup' quotes the recorded pickup amount (or honest
+            // null) and is refused while pickup is unavailable, so the
+            // fingerprint confirm later verifies covers the amount the
+            // customer actually saw for the method they picked.
+            'delivery_method' => ['sometimes', 'nullable', Rule::in(['delivery', 'pickup'])],
         ]);
         ['cart' => $cart, 'notices' => $notices] = $this->resolve($request, $publicId);
         ['lines' => $lines, 'notices' => $lineNotices] = $this->carts->validatedLines($cart);
@@ -138,7 +146,8 @@ class CartController extends Controller
             $lines,
             $cart->coupon_code,
             $validated['governorate'] ?? null,
-            array_merge($notices, $lineNotices)
+            array_merge($notices, $lineNotices),
+            $validated['delivery_method'] ?? null
         );
 
         return response()->json(['data' => QuoteService::publicQuote($quote)]);

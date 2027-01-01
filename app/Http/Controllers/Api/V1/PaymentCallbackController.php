@@ -17,6 +17,10 @@ class PaymentCallbackController extends Controller
             'provider_event_id' => ['required', 'string', 'max:190'],
             'event_type' => ['required', 'string', 'max:60'],
             'order_public_id' => ['sometimes', 'nullable', 'string'],
+            // Required in effect for payment_succeeded: the service refuses
+            // to mark paid without an amount matching the order total.
+            'amount' => ['sometimes', 'nullable', 'numeric', 'min:0'],
+            'currency' => ['sometimes', 'nullable', 'string', 'size:3'],
         ]);
 
         $result = $this->callbacks->handle(

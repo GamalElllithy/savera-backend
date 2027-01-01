@@ -130,6 +130,54 @@ trait SaveraFixtures
         return $user;
     }
 
+    /**
+     * Direct fixture order (commerce slice tests). All amounts are TEST
+     * FIXTURES. Defaults: confirmed, unpaid, final total recorded.
+     * Pass grand_total/shipping_amount null for the unknown-shipping case.
+     */
+    protected function makeOrder(array $overrides = [], ?ProductVariant $variant = null): \App\Models\Order
+    {
+        $order = \App\Models\Order::query()->create(array_merge([
+            'public_id' => (string) Str::uuid(),
+            'order_number' => 'FIX-'.strtoupper(Str::random(8)),
+            'customer_name' => 'عميل تجريبي',
+            'customer_phone' => '01550000000',
+            'governorate' => 'القاهرة',
+            'status' => 'confirmed',
+            'payment_status' => 'unpaid',
+            'subtotal' => $this->P,
+            'discount_total' => '0.00',
+            'tax_amount' => '20.00',
+            'tax_mode' => 'exclusive',
+            'tax_rate_snapshot' => '0.1000',
+            'shipping_amount' => '50.00',
+            'shipping_status' => 'quoted',
+            'grand_total' => '270.00',
+            'currency' => 'EGP',
+            'idempotency_key' => (string) Str::uuid(),
+            'consent_text_version' => 'fixture-consent-v1',
+            'consented_at' => now(),
+            'placed_at' => now(),
+        ], $overrides));
+
+        if ($variant !== null) {
+            $order->items()->create([
+                'variant_id' => $variant->id,
+                'product_name_snapshot' => $variant->product->name_ar,
+                'variant_label_snapshot' => $variant->label_ar,
+                'sku_snapshot' => $variant->sku,
+                'unit_price' => $variant->price,
+                'quantity' => 1,
+                'line_subtotal' => $variant->price,
+                'line_discount' => '0.00',
+                'tax_amount' => '20.00',
+                'line_total' => $variant->price,
+            ]);
+        }
+
+        return $order;
+    }
+
     /** Create a guest cart through the API and add items. Returns [cartId, token]. */
     protected function guestCartWith(array $variantQuantities): array
     {

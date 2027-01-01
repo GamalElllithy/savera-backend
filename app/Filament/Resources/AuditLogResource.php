@@ -3,10 +3,12 @@
 namespace App\Filament\Resources;
 
 use App\Filament\Resources\AuditLogResource\Pages;
+use App\Policies\SaveraAdminPolicy;
 use App\Models\AuditLog;
 use Filament\Resources\Resource;
 use Filament\Tables;
 use Filament\Tables\Table;
+use Illuminate\Support\Facades\Auth;
 
 /** Read-only in admin (spec \u00a77). Corrections are new rows, never edits. */
 class AuditLogResource extends Resource
@@ -24,6 +26,19 @@ class AuditLogResource extends Resource
             Tables\Columns\TextColumn::make('subject_id'),
             Tables\Columns\TextColumn::make('created_at')->dateTime()->sortable(),
         ]);
+    }
+
+
+    public static function canViewAny(): bool
+    {
+        $user = Auth::user();
+
+        return $user !== null && (new SaveraAdminPolicy())->manageSettings($user);
+    }
+
+    public static function canView($record): bool
+    {
+        return static::canViewAny();
     }
 
     public static function canCreate(): bool { return false; }

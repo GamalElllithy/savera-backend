@@ -24,5 +24,7 @@ class MoneyAndPhoneTest extends TestCase
         $this->assertSame('+201550000000', PhoneNormalizer::toE164('01550000000', '20'));
         $this->assertSame('+201550000000', PhoneNormalizer::toE164('00201550000000', '20'));
         $this->assertSame('+201550000000', PhoneNormalizer::toE164('+20 155-000-0000', '20'));
+        // Arabic-Indic digits fold to ASCII, never stripped.
+        $this->assertSame('+201550000000', PhoneNormalizer::toE164('٠١٥٥٠٠٠٠٠٠٠', '20'));
     }
 }

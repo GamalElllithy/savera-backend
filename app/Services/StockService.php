@@ -86,21 +86,42 @@ class StockService
         return $expired->count();
     }
 
-    /** Manual admin adjustment: reason required, movement always written. */
-    public function adjustManually(ProductVariant $variant, int $newQuantity, string $reason, ?int $actorId): void
+    /**
+     * Manual admin adjustment: reason required, movement always written.
+     * This is the ONLY path by which an admin may change stock_quantity —
+     * admin product edits route through here so the append-only ledger
+     * can never be bypassed (panel5 P0). The delta is computed from the
+     * row-locked variant inside a transaction, so a concurrent checkout
+     * deduction cannot be silently overwritten by a stale absolute value.
+     * A no-op (same quantity) writes no movement and returns null.
+     */
+    public function adjustManually(ProductVariant $variant, int $newQuantity, string $reason, ?int $actorId): ?StockMovement
     {
         if (trim($reason) === '') {
             throw new \InvalidArgumentException('A reason is required for manual stock adjustment.');
         }
-        $delta = $newQuantity - $variant->stock_quantity;
-        $variant->update(['stock_quantity' => $newQuantity]);
-        StockMovement::query()->create([
-            'variant_id' => $variant->id,
-            'delta' => $delta,
-            'reason' => 'manual_adjustment',
-            'actor_user_id' => $actorId,
-            'note' => $reason,
-            'created_at' => now(),
-        ]);
+        if ($newQuantity < 0) {
+            throw new \InvalidArgumentException('Stock quantity cannot be negative.');
+        }
+
+        return \Illuminate\Support\Facades\DB::transaction(function () use ($variant, $newQuantity, $reason, $actorId) {
+            $locked = ProductVariant::query()->withTrashed()
+                ->whereKey($variant->id)->lockForUpdate()->firstOrFail();
+            $delta = $newQuantity - $locked->stock_quantity;
+            if ($delta === 0) {
+                return null;
+            }
+            $locked->update(['stock_quantity' => $newQuantity]);
+            $variant->stock_quantity = $newQuantity;
+
+            return StockMovement::query()->create([
+                'variant_id' => $locked->id,
+                'delta' => $delta,
+                'reason' => 'manual_adjustment',
+                'actor_user_id' => $actorId,
+                'note' => $reason,
+                'created_at' => now(),
+            ]);
+        });
     }
 }

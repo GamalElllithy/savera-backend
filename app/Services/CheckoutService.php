@@ -10,6 +10,7 @@ use App\Models\Order;
 use App\Models\ProductVariant;
 use App\Models\StockMovement;
 use App\Models\User;
+use App\Services\Payments\PaymentService;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -26,7 +27,36 @@ use Illuminate\Support\Str;
  *  - tax settings unrecorded (zero is not a neutral value, spec §4.9)
  *  - consent not recorded (spec §10 item 11)
  *  - empty cart (AC-API-03)
- * Idempotency: the same key returns the same order (AC-API-04).
+ * Idempotency: the same key returns the same order (AC-API-04) — but the
+ * key is scoped to its owner (account, or the guest cart it was first used
+ * with) and bound to a hash of the confirm payload. The same key under a
+ * different owner is a different key (no cross-customer order disclosure);
+ * the same owner reusing the key with a different payload is a 409, never
+ * a silent return of an order they did not just ask for.
+ *
+ * Method selection (checkout-wiring slice): confirm accepts an optional
+ * payment_method + delivery_method selection, validated server-side
+ * against recorded availability only and persisted on the order
+ * (orders.payment_method/delivery_method, nullable since migration
+ * 000012). Optional, not required, on purpose: omitting both keeps the
+ * legacy flow (null = not recorded) so checkout is never blocked while
+ * no payment driver is enabled yet, and existing clients keep working;
+ * the storefront can require a choice in its UI once options exist.
+ * An explicit selection is strict:
+ *  - payment_method must be a registered, currently available driver
+ *    (PaymentService::assertMethodAvailable — COD/manual placeholders
+ *    stay disabled until operations enable them, manual also needs
+ *    recorded instructions; unknown strings cannot invent a provider);
+ *  - delivery_method 'delivery' is the existing path (recorded
+ *    governorate rate, or honestly unknown + not-final total);
+ *    'pickup' only while operations enabled it and recorded a place,
+ *    priced by the recorded pickup_amount or null (never assumed
+ *    free; explicit recorded 0.00 is free_confirmed) via QuoteService,
+ *    so the quote fingerprint the customer saw covers the amount.
+ * Selection is recorded, not charged: no payment intent is created at
+ * confirm and payment_status stays 'unpaid'. Intent creation remains
+ * the payments endpoint and is still refused while the total is not
+ * final. Client money fields are rejected by the controller as before.
  */
 class CheckoutService
 {
@@ -34,11 +64,15 @@ class CheckoutService
         private CartService $carts,
         private QuoteService $quotes,
         private SettingsRepository $settings,
+        private PaymentService $payments,
+        private ShippingService $shipping,
     ) {}
 
     /**
      * @param  array{name:string,phone:string,email:?string,address_text:?string,governorate:?string}  $customer
      * @param  array{consent_text_version:?string,consented:bool}  $consent
+     * @param  array{payment_method:?string,delivery_method:?string}  $selection
+     *   Optional method selection; missing/null/'' means not recorded.
      */
     public function confirm(
         Cart $cart,
@@ -47,10 +81,22 @@ class CheckoutService
         array $consent,
         string $idempotencyKey,
         ?User $user = null,
+        array $selection = [],
     ): Order {
-        $existing = Order::query()->where('idempotency_key', $idempotencyKey)->first();
+        $selection = self::normalizeSelection($selection);
+        $scope = self::idempotencyScope($cart, $user);
+        $payloadHash = self::payloadHash($cart, $quoteFingerprint, $customer, $consent, $selection);
+        $legacyPayloadHash = self::legacyPayloadHash($cart, $quoteFingerprint, $customer, $consent);
+
+        // Idempotent replay is checked before consent/tax/cart-status so a
+        // retry after a timeout returns the original order even though its
+        // cart is now converted. Scope+payload binding (above) is what
+        // makes returning it safe. Selection availability is likewise not
+        // re-checked on replay: the order already recorded the choice the
+        // customer made, even if operations disabled the method since.
+        $existing = $this->findByIdempotency($scope, $idempotencyKey);
         if ($existing !== null) {
-            return $existing;
+            return $this->assertSamePayload($existing, $payloadHash, $legacyPayloadHash, $selection);
         }
 
         if (empty($consent['consented']) || empty($consent['consent_text_version'])) {
@@ -58,6 +104,28 @@ class CheckoutService
                 'CONSENT_REQUIRED',
                 'لازم توافق على استخدام بياناتك لإتمام الطلب قبل التأكيد.',
                 422
+            );
+        }
+
+        // The version the customer consented to must be the version the
+        // brand currently publishes. An unrecorded version is a missing
+        // client input: refuse rather than record consent to a text nobody
+        // approved (same rule as unconfigured tax below).
+        $currentConsentVersion = $this->settings->get('privacy_consent_text_version');
+        if ($currentConsentVersion === null || $currentConsentVersion === '') {
+            throw new SaveraApiException(
+                'CONSENT_NOT_CONFIGURED',
+                'نص الموافقة على استخدام البيانات لسه ما اتحددش من الإدارة.',
+                422,
+                ['missing_settings' => ['privacy_consent_text_version']]
+            );
+        }
+        if (! hash_equals((string) $currentConsentVersion, (string) $consent['consent_text_version'])) {
+            throw new SaveraApiException(
+                'CONSENT_VERSION_MISMATCH',
+                'نص الموافقة اتحدّث. راجعه ووافق عليه من جديد قبل التأكيد.',
+                409,
+                ['current_consent_text_version' => (string) $currentConsentVersion]
             );
         }
 
@@ -70,16 +138,31 @@ class CheckoutService
             );
         }
 
+        $this->assertSelectionAvailable($selection);
+
         try {
-            return DB::transaction(function () use ($cart, $quoteFingerprint, $customer, $consent, $idempotencyKey, $user) {
+            return DB::transaction(function () use ($cart, $quoteFingerprint, $customer, $consent, $idempotencyKey, $user, $scope, $payloadHash, $legacyPayloadHash, $selection) {
                 // Re-check inside the transaction for concurrent retries.
-                $existing = Order::query()->where('idempotency_key', $idempotencyKey)
+                $existing = Order::query()
+                    ->where('idempotency_scope', $scope)
+                    ->where('idempotency_key', $idempotencyKey)
                     ->lockForUpdate()->first();
                 if ($existing !== null) {
-                    return $existing;
+                    return $this->assertSamePayload($existing, $payloadHash, $legacyPayloadHash, $selection);
                 }
 
                 $cart = Cart::query()->whereKey($cart->id)->lockForUpdate()->firstOrFail();
+                if ($cart->status !== 'active') {
+                    // Converted carts reach here only when the key is new:
+                    // a second order from the same cart is refused, never
+                    // silently duplicated.
+                    throw new SaveraApiException(
+                        'CART_NOT_ACTIVE',
+                        'السلة دي اتحوّلت لطلب قبل كده. ابدأ سلة جديدة لطلب جديد.',
+                        409,
+                        ['status' => $cart->status]
+                    );
+                }
                 ['lines' => $lines, 'notices' => $notices] = $this->carts->validatedLines($cart);
 
                 if ($lines === []) {
@@ -120,11 +203,17 @@ class CheckoutService
                         ->lockForUpdate()->first();
                 }
 
+                // Recomputed with the selected fulfilment method, so
+                // the fingerprint check below covers the pickup amount
+                // (or its honest null) exactly as quoted. If pickup was
+                // disabled after the pre-check, QuoteService refuses
+                // here instead of silently falling back to delivery.
                 $quote = $this->quotes->quote(
                     $lines,
                     $coupon?->code,
                     $customer['governorate'] ?? null,
-                    $notices
+                    $notices,
+                    $selection['delivery_method']
                 );
 
                 if (! hash_equals($quote['fingerprint'], $quoteFingerprint)) {
@@ -151,7 +240,13 @@ class CheckoutService
                     'address_text' => $customer['address_text'] ?? null,
                     'governorate' => $customer['governorate'] ?? null,
                     'status' => 'pending_confirmation',
+                    // Selection recorded, nothing charged: no intent is
+                    // created at confirm, so the order stays unpaid
+                    // until the payments endpoint + an admin (or a
+                    // future signed callback) move it.
                     'payment_status' => 'unpaid',
+                    'payment_method' => $selection['payment_method'],
+                    'delivery_method' => $selection['delivery_method'],
                     'subtotal' => $quote['subtotal'],
                     'discount_total' => $quote['discount_total'],
                     'tax_amount' => $tax['amount'],
@@ -162,10 +257,19 @@ class CheckoutService
                     'grand_total' => $quote['grand_total'],
                     'currency' => $quote['currency'],
                     'idempotency_key' => $idempotencyKey,
+                    'idempotency_scope' => $scope,
+                    'idempotency_payload_hash' => $payloadHash,
+                    'cart_id' => $cart->id,
                     'consent_text_version' => $consent['consent_text_version'],
                     'consented_at' => now(),
                     'placed_at' => now(),
                 ]);
+
+                // Placement entry of the customer-visible status trail
+                // (PHASE 05), inside the checkout transaction.
+                \App\Models\OrderStatusHistory::record(
+                    $order, null, 'pending_confirmation', $user?->id
+                );
 
                 $lineTax = $this->quotes->allocateTax($quote);
                 foreach ($quote['lines'] as $line) {
@@ -229,14 +333,161 @@ class CheckoutService
                 return $order->fresh(['items', 'adjustments']);
             });
         } catch (QueryException $e) {
-            // Concurrent confirm with the same idempotency key won the race:
-            // return its order instead of erroring (AC-API-04).
-            $existing = Order::query()->where('idempotency_key', $idempotencyKey)->first();
+            // Concurrent confirm with the same scoped idempotency key won
+            // the race: return its order instead of erroring (AC-API-04).
+            // A unique violation with no scoped order (e.g. a coupon race)
+            // is rethrown, never masked as someone else's order.
+            $existing = $this->findByIdempotency($scope, $idempotencyKey);
             if ($existing !== null && $this->isUniqueViolation($e)) {
-                return $existing;
+                return $this->assertSamePayload($existing, $payloadHash, $legacyPayloadHash, $selection);
             }
             throw $e;
         }
+    }
+
+    /**
+     * Owner scope for an idempotency key. Accounts scope to the user;
+     * guests scope to the cart the key was first used with (the guest
+     * token already proved ownership of that cart in CartService::resolve).
+     * Hashed so the stored value leaks neither user id nor cart id.
+     */
+    public static function idempotencyScope(Cart $cart, ?User $user): string
+    {
+        return hash('sha256', $user !== null ? 'user:'.$user->id : 'guest-cart:'.$cart->public_id);
+    }
+
+    /** Canonical hash of everything the confirm asks for, selection included. */
+    public static function payloadHash(Cart $cart, string $quoteFingerprint, array $customer, array $consent, array $selection = []): string
+    {
+        $selection = self::normalizeSelection($selection);
+
+        return hash('sha256', json_encode([
+            'cart_id' => $cart->public_id,
+            'quote_fingerprint' => $quoteFingerprint,
+            'name' => trim((string) ($customer['name'] ?? '')),
+            'phone' => PhoneNormalizer::toE164((string) ($customer['phone'] ?? '')),
+            'email' => isset($customer['email']) ? mb_strtolower(trim((string) $customer['email'])) : null,
+            'address_text' => $customer['address_text'] ?? null,
+            'governorate' => $customer['governorate'] ?? null,
+            'consent_text_version' => $consent['consent_text_version'] ?? null,
+            'payment_method' => $selection['payment_method'],
+            'delivery_method' => $selection['delivery_method'],
+        ], JSON_UNESCAPED_UNICODE));
+    }
+
+    /**
+     * Pre-wiring payload hash (no selection fields). Only used so an
+     * order confirmed before this slice still replays on an identical
+     * no-selection retry after deploy, instead of 409ing on the hash
+     * format change alone. A retry that adds a selection never matches
+     * the legacy hash path (see assertSamePayload).
+     */
+    private static function legacyPayloadHash(Cart $cart, string $quoteFingerprint, array $customer, array $consent): string
+    {
+        return hash('sha256', json_encode([
+            'cart_id' => $cart->public_id,
+            'quote_fingerprint' => $quoteFingerprint,
+            'name' => trim((string) ($customer['name'] ?? '')),
+            'phone' => PhoneNormalizer::toE164((string) ($customer['phone'] ?? '')),
+            'email' => isset($customer['email']) ? mb_strtolower(trim((string) $customer['email'])) : null,
+            'address_text' => $customer['address_text'] ?? null,
+            'governorate' => $customer['governorate'] ?? null,
+            'consent_text_version' => $consent['consent_text_version'] ?? null,
+        ], JSON_UNESCAPED_UNICODE));
+    }
+
+    /** @return array{payment_method:?string,delivery_method:?string} */
+    public static function normalizeSelection(array $selection): array
+    {
+        $normalize = function (mixed $value): ?string {
+            if (! is_string($value)) {
+                return null;
+            }
+            $value = trim($value);
+
+            return $value === '' ? null : $value;
+        };
+
+        return [
+            'payment_method' => $normalize($selection['payment_method'] ?? null),
+            'delivery_method' => $normalize($selection['delivery_method'] ?? null),
+        ];
+    }
+
+    /**
+     * Explicit selections must match recorded availability; omitted
+     * selections record nothing and refuse nothing. Error codes mirror
+     * PaymentService (payment) and QuoteService (delivery) so clients
+     * see one vocabulary whichever layer refuses first.
+     */
+    private function assertSelectionAvailable(array $selection): void
+    {
+        if ($selection['payment_method'] !== null) {
+            $this->payments->assertMethodAvailable($selection['payment_method']);
+        }
+
+        $deliveryMethod = $selection['delivery_method'];
+        if ($deliveryMethod === null || $deliveryMethod === 'delivery') {
+            // Delivery is the existing fulfilment path: a recorded rate
+            // prices it, an unrecorded one stays honestly unknown with
+            // a not-final total (never a refused order, never 0).
+            return;
+        }
+        if ($deliveryMethod !== 'pickup') {
+            throw new SaveraApiException(
+                'DELIVERY_METHOD_UNKNOWN',
+                'طريقة الاستلام دي مش متاحة.',
+                422,
+                ['method' => $deliveryMethod]
+            );
+        }
+        if (! $this->shipping->pickupAvailable()) {
+            throw new SaveraApiException(
+                'DELIVERY_METHOD_UNAVAILABLE',
+                'الاستلام من المحل لسه ما اتفعّلش.',
+                422,
+                ['method' => 'pickup']
+            );
+        }
+    }
+
+    private function findByIdempotency(string $scope, string $key): ?Order
+    {
+        return Order::query()
+            ->where('idempotency_scope', $scope)
+            ->where('idempotency_key', $key)
+            ->first();
+    }
+
+    private function assertSamePayload(
+        Order $existing,
+        string $payloadHash,
+        ?string $legacyPayloadHash = null,
+        array $selection = [],
+    ): Order {
+        // Orders placed before payload binding have a null hash; the scoped
+        // key alone still identifies them as this owner's retry.
+        if ($existing->idempotency_payload_hash === null) {
+            return $existing;
+        }
+        if (hash_equals($existing->idempotency_payload_hash, $payloadHash)) {
+            return $existing;
+        }
+        // Order confirmed before method selection existed, retried after
+        // deploy with no selection added: same request, original order.
+        $selection = self::normalizeSelection($selection);
+        if ($legacyPayloadHash !== null
+            && $selection['payment_method'] === null
+            && $selection['delivery_method'] === null
+            && hash_equals($existing->idempotency_payload_hash, $legacyPayloadHash)) {
+            return $existing;
+        }
+
+        throw new SaveraApiException(
+            'IDEMPOTENCY_KEY_REUSED',
+            'مفتاح التأكيد ده اتستخدم قبل كده لطلب مختلف. حدّث الصفحة وحاول تاني.',
+            409
+        );
     }
 
     /**

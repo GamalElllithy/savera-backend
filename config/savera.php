@@ -43,6 +43,25 @@ return [
     // wired in Phase 01; while this is empty every callback is rejected.
     'payment_callback_secret' => env('SAVERA_PAYMENT_CALLBACK_SECRET'),
 
+    // Commerce slice: brand name is still PENDING. Null = neutral copy
+    // everywhere (e.g. the WhatsApp greeting); never invent a name/logo.
+    'brand_name' => env('SAVERA_BRAND_NAME'),
+
+    // Registered payment drivers (method key => driver class). Only the
+    // COD/manual placeholders ship; a real gateway joins here in its own
+    // slice after the client chooses a provider. Availability itself is
+    // an operations setting per driver (payment_cod_enabled /
+    // payment_manual_enabled + recorded instructions), default off.
+    'payment_drivers' => [
+        'cod' => \App\Services\Payments\CodPaymentDriver::class,
+        'manual' => \App\Services\Payments\ManualPaymentDriver::class,
+    ],
+
+    // Callback provider allowlist. Null = legacy behaviour (any provider
+    // string, signature still required). Set to a list of provider keys
+    // once a gateway is chosen so unknown providers are refused outright.
+    'payment_callback_providers' => null,
+
     // Frontend product route used for canonical/OG URLs. Confirm with the
     // frontend before Phase 02; the current live site uses anchors only.
     'product_url_pattern' => env('SAVERA_PRODUCT_URL_PATTERN', '/products/{slug}'),

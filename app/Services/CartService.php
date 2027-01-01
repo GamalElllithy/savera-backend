@@ -72,11 +72,26 @@ class CartService
      *
      * @return array{cart:Cart,notices:array,guest_token:?string}
      */
-    public function resolve(string $publicId, ?string $guestToken, ?User $user): array
+    public function resolve(string $publicId, ?string $guestToken, ?User $user, bool $allowConverted = false): array
     {
         $cart = Cart::query()->where('public_id', $publicId)->first();
         if ($cart === null || ! $this->owns($cart, $guestToken, $user)) {
             throw new SaveraApiException('NOT_FOUND', 'السلة دي مش موجودة.', 404);
+        }
+
+        // A converted/merged/abandoned cart is closed. Only checkout may
+        // resolve it (allowConverted), and only so an idempotent retry with
+        // the original key can return the original order; CheckoutService
+        // rejects any other confirm against a non-active cart. Every other
+        // cart endpoint refuses here, so a converted cart can never be
+        // refilled or re-quoted into a duplicate order.
+        if ($cart->status !== 'active' && ! ($allowConverted && $cart->status === 'converted')) {
+            throw new SaveraApiException(
+                'CART_NOT_ACTIVE',
+                'السلة دي اتقفلت خلاص. ابدأ سلة جديدة.',
+                409,
+                ['status' => $cart->status]
+            );
         }
 
         if ($cart->isExpiredGuestCart()) {
@@ -188,6 +203,7 @@ class CartService
 
     public function upsertItem(Cart $cart, int $variantId, int $quantity): void
     {
+        $this->assertActive($cart);
         if ($quantity < 1) {
             throw new SaveraApiException('INVALID_QUANTITY', 'الكمية لازم تكون 1 على الأقل.', 422);
         }
@@ -213,12 +229,15 @@ class CartService
 
     public function removeItem(Cart $cart, int $variantId): void
     {
+        $this->assertActive($cart);
         $cart->items()->where('variant_id', $variantId)->delete();
     }
 
     /** Merge a guest cart into the user's cart on login (AC-CART-03). */
     public function mergeGuestIntoUser(Cart $guestCart, User $user): Cart
     {
+        $this->assertActive($guestCart);
+
         return DB::transaction(function () use ($guestCart, $user) {
             $userCart = $this->cartForUser($user);
 
@@ -247,6 +266,18 @@ class CartService
 
             return $userCart->fresh();
         });
+    }
+
+    private function assertActive(Cart $cart): void
+    {
+        if ($cart->status !== 'active') {
+            throw new SaveraApiException(
+                'CART_NOT_ACTIVE',
+                'السلة دي اتقفلت خلاص. ابدأ سلة جديدة.',
+                409,
+                ['status' => $cart->status]
+            );
+        }
     }
 
     /** Scheduled cleanup of expired guest carts (spec §4.6). */

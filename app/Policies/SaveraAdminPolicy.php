@@ -42,7 +42,47 @@ class SaveraAdminPolicy
         return $user->isAdmin();
     }
 
+    /** Payment status changes (mark paid/refunded/...) are admin-only. */
+    public function managePayments(User $user): bool
+    {
+        return $user->isAdmin();
+    }
+
+    /** Shipping zones/rates and pickup settings are money: admin-only. */
+    public function manageShipping(User $user): bool
+    {
+        return $user->isAdmin();
+    }
+
+    /** Review moderation is admin-only; staff may view the queue. */
+    public function moderateReviews(User $user): bool
+    {
+        return $user->isAdmin();
+    }
+
+    /** Journal publishing is editorial: admin-only writes. */
+    public function manageJournal(User $user): bool
+    {
+        return $user->isAdmin();
+    }
+
+    /** World publishing is editorial: admin-only writes (Brand seq 901). */
+    public function manageWorlds(User $user): bool
+    {
+        return $user->isAdmin();
+    }
+
     public function delete(User $user): bool
+    {
+        return $user->isAdmin();
+    }
+
+    /**
+     * Account management (list/create staff+admin/disable/reactivate/
+     * role/reset-trigger) is admin-only: staff never decide who holds
+     * an account or with what role.
+     */
+    public function manageAccounts(User $user): bool
     {
         return $user->isAdmin();
     }

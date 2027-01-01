@@ -175,3 +175,185 @@ placeholder (null setting / empty table / absent route) until supplied.
 - Offer engine search is exponential in unit count in the worst case;
   fine for perfume-cart quantities, worth a cap/greedy fallback if large
   wholesale quantities ever appear.
+
+## PHASE 05 foundation slice (2027-01-01, this copy)
+
+**Dependency order (corrected after review): this slice is NOT
+standalone.** Apply in order: package 586 (already pushed) → 597
+(backend panel fixes; creates migration
+`2027_01_01_000009_panel5_backend_integrity` with the
+`idempotency_scope` / `idempotency_payload_hash` / `orders.cart_id`
+columns this tree's `CheckoutService`/`Order` already use) → 603 →
+this PHASE 05 package. The PHASE 05 patch/zip do not contain
+migration 000009; applying them to a tree without 597+603 leaves a
+broken checkout. The local `savera-backend/` copy used as the patch
+base already contains the 597/603 content, which is why the patch
+apply-verifies against it and not against the pristine repo.
+
+**README decision point:** this file is intentionally modified (only
+this appended section; no existing lines changed). Integrator:
+merge/keep this section by decision — do not blind-unzip over a
+README that diverged in 597/603. Skipping `README.md` does not
+affect code or tests; the tree then differs from the package tree
+in this file only, by decision.
+
+Added on top of the 586 → 597 → 603 tree (apply via
+`savera-backend-phase05.patch` or unzip `savera-backend-phase05.zip`
+over a copy of that backend root):
+
+- Collections + product pivot, public list/show, admin-ready
+  `CollectionRequest` (no public write route; PHASE 08 Blade admin).
+- `product_translations` (additive, backfilled from legacy ar/en
+  columns, which remain untouched) + `LocaleResolver`
+  (`?locale=` > `X-Locale` > `Accept-Language` > `ar`; explicit
+  unsupported locale = 422 `INVALID_LOCALE`) + fallback chain in
+  `Product::localized()`.
+- Customer addresses CRUD (owner-scoped, policy + 404 rule,
+  exactly-one-default invariant in `CustomerAddressService`).
+  Account routes use `RequireAccountAuthentication` middleware
+  (guest = 401 JSON for any `Accept` header; stock `auth` would
+  redirect browser guests to an undefined named `login` route).
+- Variant-aware wishlist (owner-scoped, idempotent add).
+- `order_status_history` written by checkout (placement) and
+  `OrderStateMachine` (transitions), exposed in order detail;
+  pre-existing orders honestly return an empty trail.
+- `GET /api/v1/search` with collection/availability/price filters
+  and pagination; empty results carry no suggestions.
+- 32 new PHPUnit tests defined (`Phase05*Test.php`, incl. 3
+  guest/owner account-middleware tests), plus 2 R-04
+  two-connection concurrency tests (`ConcurrencyLockTest.php`, added
+  2027-01-01): concurrent cancels restock exactly once, concurrent
+  checkouts of the last unit create exactly one order. Interleaved
+  transactions across two MySQL connections (deterministic lock-blocking
+  proof, not pcntl parallelism); skips with a stated reason on
+  SQLite/non-MySQL. Until it runs green on MySQL 8 the claim stays
+  "protected by design, not proven by execution".
+
+**Verification status: defined-not-run.** No PHP/Composer in the
+authoring environment; nothing in this slice has executed. Run the
+full suite on MySQL 8 (Jody/CI) before any gate claim. Full contract:
+`SAVERA-phase05-foundation-delivery.md` beside the package,
+`docs/phase05-api.md` inside it.
+
+## Finder fields slice (2027-01-01, this copy)
+
+**Dependency order: 586 (already pushed) → 597 → 603 → PHASE 05 →
+this finder-fields package. No other order.** This tree is the PHASE 05
+tree plus this slice; the patch/zip apply on top of a PHASE 05 backend
+root (confirm migration `2027_01_01_000010_create_phase05_foundation`
+is present before applying). Brand name remains PENDING.
+
+Implements section 6 of `SAVERA-scent-worlds-finder-v1.md` (Jody,
+Brand seq 669), exactly five items: `fragrance_family` enum,
+`intensity` enum, `occasion` tags (JSON column — rationale in the
+migration docblock), `notes` from `product_translations` in the public
+API (already exposed by PHASE 05; this slice pins the contract with
+tests/docs), and search filtering on the three fields with explicit
+per-result match reasons. All three fields are nullable with no
+backfill: existing products read as null = «قيد التسجيل», and nothing
+is guessed from names or notes. Concentration is deliberately not
+included (client decision pending). Full contract:
+`docs/finder-fields-api.md`; delivery report:
+`SAVERA-finder-fields-delivery.md` beside the package.
+
+**Verification status: defined-not-run.** No PHP/Composer in the
+authoring environment; the 20 new tests in
+`tests/Feature/Savera/FinderFieldsTest.php` have not executed. Run the
+full suite on MySQL 8 (Jody/CI) before any gate claim.
+
+## Commerce slice (2027-01-01, this copy)
+
+**Dependency order: 586 (already pushed) → 597 → 603 → PHASE 05 →
+finder-fields → this commerce package. No other order.** This tree is
+the finder-fields tree plus this slice; the patch/zip apply on top of a
+finder-fields backend root (confirm migration
+`2027_01_01_000011_add_finder_fields_to_products` is present before
+applying). Brand name remains PENDING (`savera.brand_name` null =
+neutral copy).
+
+Adds, all local code only: a provider-agnostic payment abstraction
+with COD/manual placeholder drivers only (no gateway, no keys;
+admin-only status changes with history + audit; idempotent intents;
+callback provider allowlist enforced only when configured), shipping
+zones/rates display endpoints plus a settings-gated pickup option
+(honest null amounts while unconfigured), a WhatsApp order-summary /
+deep-link path that stays disabled until a client-confirmed number is
+recorded, moderated product reviews (approved-only public,
+evidence-based verified purchase), and a journal (articles/categories,
+locale-aware, published-only public, admin CRUD via Filament +
+admin-only FormRequests). No client data is invented: payment/shipping
+providers, fees, pickup place, WhatsApp number, and brand name all stay
+null/unavailable until recorded. Full contract: `docs/commerce-api.md`;
+delivery report: `SAVERA-commerce-delivery.md` beside the package.
+
+**Verification status: defined-not-run.** No PHP/Composer in the
+authoring environment; the new tests in
+`tests/Feature/Savera/Commerce*Test.php` have not executed. Run the full
+suite on MySQL 8 (Jody/CI) before any gate claim.
+
+## Checkout-wiring slice (2027-01-01, this copy)
+
+**Dependency order: 586 (already pushed) → 597 → 603 → PHASE 05 →
+finder-fields → commerce → this checkout-wiring package. No other
+order.** This tree is the commerce tree plus this slice; the patch/zip
+apply on top of a commerce backend root (confirm migration
+`2027_01_01_000012_create_commerce_foundation` is present before
+applying). Brand name remains PENDING (`savera.brand_name` null =
+neutral copy).
+
+Wires the commerce slice's explicitly open item: optional
+`payment_method` + `delivery_method` selection at checkout confirm,
+validated server-side against recorded availability only (available
+registered driver — COD/manual placeholders stay disabled until
+operations enable them, manual also needs recorded instructions;
+pickup only when enabled with a recorded place, amount null-honest
+unless recorded, explicit recorded 0.00 = free_confirmed) and persisted
+on the order. Selection is recorded, not charged: no intent is created
+at confirm, totals stay not-final while the delivery/pickup amount is
+unknown, and intent creation is still refused then. The cart quote
+accepts `delivery_method` so its fingerprint covers the pickup amount
+the customer saw. Also resolves the payment idempotency-key scope:
+migration `2027_01_01_000013` scopes the unique to
+`(provider, idempotency_key)` — same key under a different provider no
+longer collides; same provider + same key + different payload still
+409s. No client data is invented and no customer/admin account work is
+included. Full contract: `docs/checkout-wiring-api.md`; delivery
+report: `SAVERA-checkout-wiring-delivery.md` beside the package.
+
+**Verification status: defined-not-run.** No PHP/Composer in the
+authoring environment; the new tests in
+`tests/Feature/Savera/CheckoutWiringTest.php` have not executed. Run
+the full suite on MySQL 8 (Jody/CI) before any gate claim.
+
+## Accounts slice (2027-01-01, this copy)
+
+**Dependency order: 586 (already pushed) → 597 → 603 → PHASE 05 →
+finder-fields → commerce → checkout-wiring → this accounts package. No
+other order.** This tree is the checkout-wiring tree plus this slice;
+the patch/zip apply on top of a checkout-wiring backend root (confirm
+migration `2027_01_01_000013_scope_payment_idempotency_key_by_provider`
+is present before applying). Brand name remains PENDING
+(`savera.brand_name` null = neutral copy).
+
+Closes the account gaps on the existing register/login/logout surface:
+own profile (`GET /account/me`, `PATCH /account/profile` with
+current-password-gated email change), change password, forgot/reset
+via the Laravel password broker (enumeration-safe; mail is a host
+requirement), email normalization everywhere with a `LOWER(email)`
+unique backstop, password policy min-10 letters+numbers on set,
+disabled accounts (`users.disabled_at`, migration
+`2027_01_01_000014`) that cannot log in or ride a live session, and an
+admin-only account management API (list, invite-create staff/admin —
+the admin never sets a password — disable/reactivate, role change,
+reset trigger; all audited; last active admin protected). First admin
+is created from the console (`savera:create-admin`, prompted password);
+no default/seeded credential exists. Email verification, account
+deletion/anonymization, admin 2FA, a separate admin guard, and customer
+remember-me are open decisions, deliberately not half-built. Full
+contract: `docs/accounts-api.md`; delivery report:
+`SAVERA-accounts-delivery.md` beside the package.
+
+**Verification status: defined-not-run.** No PHP/Composer in the
+authoring environment; the 27 new tests in
+`tests/Feature/Savera/AccountsTest.php` have not executed. Run the full
+suite on MySQL 8 (Jody/CI) before any gate claim.

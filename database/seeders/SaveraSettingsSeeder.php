@@ -17,13 +17,15 @@ class SaveraSettingsSeeder extends Seeder
     {
         $settings = app(SettingsRepository::class);
 
+        // setIfMissing everywhere: re-running this seeder must never wipe
+        // a value the client/operations already configured (panel5 P0).
         foreach (SettingsRepository::MISSING_CLIENT_INPUT_KEYS as $key) {
-            $settings->set($key, null);
+            $settings->setIfMissing($key, null);
         }
 
         // Spec-defined defaults, still pending client confirmation (§10.10).
-        $settings->set('coupon_min_basis', 'net_after_offers');
-        $settings->set('coupon_guest_limit_basis', 'phone');
-        $settings->set('coupon_stacking_enabled', false);
+        $settings->setIfMissing('coupon_min_basis', 'net_after_offers');
+        $settings->setIfMissing('coupon_guest_limit_basis', 'phone');
+        $settings->setIfMissing('coupon_stacking_enabled', false);
     }
 }

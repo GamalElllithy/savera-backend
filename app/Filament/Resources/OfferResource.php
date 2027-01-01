@@ -72,19 +72,38 @@ class OfferResource extends Resource
         );
     }
 
+
+    public static function canViewAny(): bool
+    {
+        $user = Auth::user();
+
+        return $user !== null && (new SaveraAdminPolicy())->manageOffersAndCoupons($user);
+    }
+
+    public static function canView($record): bool
+    {
+        return static::canViewAny();
+    }
+
     public static function canCreate(): bool
     {
-        return (new SaveraAdminPolicy())->manageOffersAndCoupons(Auth::user());
+        $user = Auth::user();
+
+        return $user !== null && (new SaveraAdminPolicy())->manageOffersAndCoupons($user);
     }
 
     public static function canEdit($record): bool
     {
-        return (new SaveraAdminPolicy())->manageOffersAndCoupons(Auth::user());
+        $user = Auth::user();
+
+        return $user !== null && (new SaveraAdminPolicy())->manageOffersAndCoupons($user);
     }
 
     public static function canDelete($record): bool
     {
-        return (new SaveraAdminPolicy())->delete(Auth::user());
+        $user = Auth::user();
+
+        return $user !== null && (new SaveraAdminPolicy())->delete($user);
     }
 
     public static function getPages(): array

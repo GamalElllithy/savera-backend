@@ -24,9 +24,15 @@ class QuoteService
 
     /**
      * @param  array<int,array{variant:ProductVariant,quantity:int}>  $validatedLines
+     * @param  ?string  $deliveryMethod  'delivery'|'pickup'|null. Null is
+     *   the legacy unspecified case: amounts are computed as delivery
+     *   (recorded governorate rate or honestly unknown) and no selection
+     *   is implied. 'pickup' prices from the recorded pickup settings
+     *   only and is refused while pickup is not available, so a quote
+     *   can never present a pickup total operations have not enabled.
      * @return array quote payload (see README for the shape)
      */
-    public function quote(array $validatedLines, ?string $couponCode = null, ?string $governorate = null, array $notices = []): array
+    public function quote(array $validatedLines, ?string $couponCode = null, ?string $governorate = null, array $notices = [], ?string $deliveryMethod = null): array
     {
         $engineLines = [];
         $subtotal = '0.00';
@@ -70,7 +76,7 @@ class QuoteService
         }
 
         $tax = $this->taxFor($net);
-        $shipping = $this->shipping->quote($governorate, $net);
+        $shipping = $this->fulfilmentQuote($deliveryMethod, $governorate, $net);
 
         $grandTotal = null;
         $grandTotalIsFinal = false;
@@ -132,12 +138,18 @@ class QuoteService
             'discount_total' => $discountTotal,
             'net_after_discounts' => $net,
             'tax' => $tax,
+            // Requested selection, null when unspecified (legacy): the
+            // amounts above are delivery-computed in that case, but no
+            // customer choice is claimed until checkout records one.
+            'delivery_method' => $deliveryMethod,
             'shipping_amount' => $shipping['amount'],
             'shipping_status' => $shipping['status'],
             'shipping_text' => $shipping['text'],
             'grand_total' => $grandTotal,
             'grand_total_is_final' => $grandTotalIsFinal,
-            'grand_total_text' => $grandTotalIsFinal ? null : ShippingService::GRAND_TOTAL_NOT_FINAL_TEXT,
+            'grand_total_text' => $grandTotalIsFinal ? null : ($deliveryMethod === 'pickup'
+                ? ShippingService::PICKUP_GRAND_TOTAL_NOT_FINAL_TEXT
+                : ShippingService::GRAND_TOTAL_NOT_FINAL_TEXT),
             'notices' => $notices,
             // Internal handles for checkout; stripped before API responses.
             '_coupon_model' => $couponModel,
@@ -159,6 +171,15 @@ class QuoteService
             'net_after_discounts' => $quote['net_after_discounts'],
             'tax' => [$quote['tax']['configured'], $quote['tax']['mode'], $quote['tax']['rate'], $quote['tax']['amount']],
             'shipping_amount' => $quote['shipping_amount'],
+            // Checkout-wiring slice: the fingerprint binds the effective
+            // fulfilment method + its status, so a pickup quote cannot
+            // confirm as delivery (or vice versa) even when the amounts
+            // happen to be equal. Unspecified quotes are delivery-
+            // effective, matching a confirm that omits the selection or
+            // explicitly picks delivery. Outstanding pre-slice
+            // fingerprints stop matching and refresh via PRICE_CHANGED.
+            'delivery_method' => $quote['delivery_method'] ?? 'delivery',
+            'shipping_status' => $quote['shipping_status'],
         ];
 
         return hash('sha256', json_encode($material));
@@ -170,6 +191,49 @@ class QuoteService
         unset($quote['_coupon_model'], $quote['_line_discounts']);
 
         return $quote;
+    }
+
+    /**
+     * Fulfilment amount/status for the requested method, from recorded
+     * data only. Delivery: recorded governorate rate or null
+     * (pending_confirmation, the existing unknown-shipping flow).
+     * Pickup: only while operations enabled it AND recorded a place
+     * (ShippingService::pickupOption); its amount is the recorded
+     * pickup_amount or null — never assumed free, explicit recorded
+     * 0.00 stays free_confirmed. An unavailable pickup selection is
+     * refused outright instead of silently quoting delivery instead.
+     *
+     * @return array{amount:?string,status:string,text:?string}
+     */
+    private function fulfilmentQuote(?string $deliveryMethod, ?string $governorate, string $net): array
+    {
+        if ($deliveryMethod === null || $deliveryMethod === 'delivery') {
+            return $this->shipping->quote($governorate, $net);
+        }
+        if ($deliveryMethod !== 'pickup') {
+            throw new SaveraApiException(
+                'DELIVERY_METHOD_UNKNOWN',
+                'طريقة الاستلام دي مش متاحة.',
+                422,
+                ['method' => $deliveryMethod]
+            );
+        }
+
+        $pickup = $this->shipping->pickupOption();
+        if (! $pickup['available']) {
+            throw new SaveraApiException(
+                'DELIVERY_METHOD_UNAVAILABLE',
+                'الاستلام من المحل لسه ما اتفعّلش.',
+                422,
+                ['method' => 'pickup']
+            );
+        }
+
+        return [
+            'amount' => $pickup['amount'],
+            'status' => $pickup['status'],
+            'text' => $pickup['text'],
+        ];
     }
 
     /**

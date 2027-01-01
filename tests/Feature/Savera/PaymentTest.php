@@ -67,6 +67,12 @@ class PaymentTest extends TestCase
     public function test_AC_PAY_03_callback_replay_idempotent(): void
     {
         config(['savera.payment_callback_secret' => 'fixture-secret']);
+        // Known shipping so a final grand_total exists; payment_succeeded
+        // must carry that exact amount (panel5 amount verification).
+        $zone = \App\Models\ShippingZone::query()->create([
+            'name_ar' => 'القاهرة الكبرى', 'governorates' => ['القاهرة'], 'status' => 'active',
+        ]);
+        \App\Models\ShippingRate::query()->create(['zone_id' => $zone->id, 'amount' => '50.00']);
         [$order, $variant] = $this->confirmedOrder();
         $stockAfterOrder = $variant->fresh()->stock_quantity;
 
@@ -74,6 +80,8 @@ class PaymentTest extends TestCase
             'provider_event_id' => 'evt-valid-1',
             'event_type' => 'payment_succeeded',
             'order_public_id' => $order['public_id'],
+            'amount' => $order['grand_total'],
+            'currency' => 'EGP',
         ]);
         $signature = hash_hmac('sha256', $body, 'fixture-secret');
 
