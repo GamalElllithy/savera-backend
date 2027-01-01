@@ -2,15 +2,16 @@
 use App\Http\Controllers\Admin\{CustomerController,DashboardController,LocaleController,LoginController,MessageController,OfferController,OrderController,ProductController,SettingController};
 use Illuminate\Support\Facades\Route;
 /* SAVERA admin. Require from routes/web.php: require __DIR__.'/savera-admin.php';
-   Every route except login (incl. POST /locale) is behind auth + savera.admin
-   (admin|staff); finer limits in controllers. Without the require, all admin
+   Every route except login (incl. POST /locale) is behind savera.admin
+   (admin|staff; EnsureSaveraAdmin redirects guests to admin.login and 403s
+   customers — plain 'auth' would 500 on the missing route('login')). Without the require, all admin
    routes 404 — a wiring failure, not a code failure. */
 Route::prefix('admin')->name('admin.')->group(function () {
     Route::middleware('guest')->group(function () {
         Route::get('/login',[LoginController::class,'create'])->name('login');
         Route::post('/login',[LoginController::class,'store'])->middleware('throttle:10,1');
     });
-    Route::middleware(['auth','savera.admin'])->group(function () {
+    Route::middleware('savera.admin')->group(function () {
         Route::post('/locale',[LocaleController::class,'update'])->name('locale');
         Route::post('/logout',[LoginController::class,'destroy'])->name('logout');
         Route::get('/',[DashboardController::class,'index'])->name('dashboard');

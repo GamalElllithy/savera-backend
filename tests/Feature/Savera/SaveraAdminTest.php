@@ -53,7 +53,8 @@ class SaveraAdminTest extends TestCase {
   $o=Order::query()->create(['public_id'=>str_repeat('a',36),'order_number'=>'FX-1','customer_name'=>'F',
    'customer_phone'=>'01000000000','status'=>'pending_confirmation','payment_status'=>'unpaid',
    'subtotal'=>'0','discount_total'=>'0','tax_amount'=>'0','grand_total'=>'0','currency'=>'EGP',
-   'idempotency_key'=>'fx-1','consent_text_version'=>'fx']);
+   'idempotency_key'=>'fx-1','consent_text_version'=>'fx',
+   'tax_mode'=>'exclusive','tax_rate_snapshot'=>'0.0000','consented_at'=>now()]);
   $admin=$this->user('admin');
   $this->actingAs($admin)->patch("/admin/orders/{$o->id}/status",['status'=>'delivered'])
    ->assertSessionHasErrors('status');
