@@ -18,5 +18,4 @@
 <label>من<input type="datetime-local" name="starts_at" value="{{ old('starts_at',$offer->starts_at?->format('Y-m-d\TH:i')) }}"></label>
 <label>إلى<input type="datetime-local" name="ends_at" value="{{ old('ends_at',$offer->ends_at?->format('Y-m-d\TH:i')) }}"></label>
 <div class="sticky-save"><button class="primary">{{ __('admin.save') }}</button></div></form>
-<script>document.querySelector('form[data-dirty]').addEventListener('submit',function(){var c=document.createElement('input');c.type='hidden';c.name='config';try{c.value=JSON.stringify(JSON.parse(document.getElementById('configJson').value||'{}'))}catch(e){c.value='{}'}this.appendChild(c)});</script>
 @endsection

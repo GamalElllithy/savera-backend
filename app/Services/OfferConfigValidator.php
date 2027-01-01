@@ -27,6 +27,13 @@ class OfferConfigValidator {
    throw ValidationException::withMessages(['config'=>"ناقص في تعريف العرض: {$k}"]);
   if($type==='percentage'&&((float)$config['percent']<=0||(float)$config['percent']>100))
    throw ValidationException::withMessages(['config'=>'النسبة لازم تكون بين صفر و١٠٠.']);
+  foreach(['amount','bundle_price'] as $k) if(isset($config[$k])&&(!is_numeric($config[$k])||(float)$config[$k]<=0))
+   throw ValidationException::withMessages(['config'=>"قيمة {$k} لازم تكون رقم أكبر من صفر."]);
+  foreach(['quantity','buy','get','variant_id'] as $k) if(isset($config[$k])&&(!is_numeric($config[$k])||(int)$config[$k]<1))
+   throw ValidationException::withMessages(['config'=>"قيمة {$k} لازم تكون عدد صحيح موجب."]);
+  if(isset($config['eligible_variant_ids'])&&(!is_array($config['eligible_variant_ids'])
+      ||array_filter($config['eligible_variant_ids'],fn($x)=>!is_numeric($x)||(int)$x<1)))
+   throw ValidationException::withMessages(['config'=>'eligible_variant_ids لازم تكون قائمة أرقام موجبة.']);
   return $config;
  }
 }

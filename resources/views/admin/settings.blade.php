@@ -9,10 +9,12 @@
 <option value="0" @selected($settings['prices_include_tax']===false)>لأ</option></select></label>
 <label>ملحوظة صلاحية العروض<input name="offers_valid_until_note" value="{{ $settings['offers_valid_until_note'] }}"></label>
 <label>منطقة شحن جديدة<input name="zone_name"></label>
+<label>المحافظات (افصل بفاصلة — من غيرها المنطقة مش هتتحسب في الشحن)<input name="zone_governorates" placeholder="القاهرة,الجيزة"></label>
+<label>حالة المنطقة<select name="zone_status"><option value="active">شغالة</option><option value="disabled">واقفة</option></select></label>
 <label>سعر الشحن<input type="number" step="0.01" min="0" name="zone_rate"></label>
 <div class="sticky-save"><button class="primary">{{ __('admin.save') }}</button></div></form>
 <section class="card"><h2>الشحن</h2>@forelse($zones as $z)<p>{{ $z->name_ar }} —
-<span class="tnum">{{ $z->rates->first()?->amount ?? __('admin.missing_client') }}</span></p>
+<span class="tnum">{{ $z->rates->first()?->amount ?? __('admin.missing_client') }}</span> · {{ $z->status }} · {{ implode('، ',$z->governorates??[]) ?: __('admin.missing_client') }}</p>
 @empty<p class="empty">{{ __('admin.empty') }} — {{ __('admin.missing_client') }}</p>@endforelse</section>
 <section class="card"><h2>حقوق الصور</h2>
 @forelse($rights as $r)<p>{{ $r->asset }} · {{ $r->source??'—' }} · {{ $r->license??__('admin.missing_client') }}

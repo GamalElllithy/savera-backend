@@ -103,6 +103,35 @@ class SaveraAdminTest extends TestCase {
   $this->post('/admin/locale',['locale'=>'en'])->assertRedirect(route('admin.login'));
   $this->actingAs($this->user('customer'))->post('/admin/locale',['locale'=>'en'])->assertForbidden();
   $this->actingAs($this->user('staff'))->post('/admin/locale',['locale'=>'en'])->assertRedirect(); }
+ public function test_staff_cannot_read_offers_or_settings(): void {
+  $staff=$this->user('staff');
+  $this->actingAs($staff)->get('/admin/offers')->assertForbidden();
+  $this->actingAs($staff)->get('/admin/offers/create')->assertForbidden();
+  $this->actingAs($staff)->get('/admin/settings')->assertForbidden(); }
+ public function test_offer_saves_from_form_config_json_payload(): void {
+  // Exactly what the Blade form posts (no JS-injected config field).
+  $this->actingAs($this->user('admin'))->post('/admin/offers',[
+   'code'=>'form-json','name_ar'=>'من الفورم','type'=>'percentage','priority'=>5,'status'=>'disabled',
+   'config_json'=>'{"percent":"10","eligible_variant_ids":[1]}'])
+   ->assertRedirect(route('admin.offers.index'));
+  $this->assertDatabaseHas('offers',['code'=>'form-json']); }
+ public function test_offer_negative_bundle_price_rejected(): void {
+  $this->actingAs($this->user('admin'))->post('/admin/offers',[
+   'code'=>'neg','name_ar'=>'سالب','type'=>'bundle_fixed_price','priority'=>5,'status'=>'disabled',
+   'config_json'=>'{"variant_id":1,"quantity":2,"bundle_price":"-5"}'])
+   ->assertSessionHasErrors('config'); }
+ public function test_prices_include_tax_roundtrips_as_bool(): void {
+  $admin=$this->user('admin');
+  $this->actingAs($admin)->put('/admin/settings',['prices_include_tax'=>'1','tax_rate'=>'0.14']);
+  $this->assertSame(true,app(\App\Services\SettingsRepository::class)->get('prices_include_tax'));
+  $this->actingAs($admin)->get('/admin/settings')->assertOk()->assertSee('value="1" selected',false); }
+ public function test_staff_cannot_hide_live_product(): void {
+  $p=Product::query()->create(['slug'=>'fx4','name_ar'=>'ظاهر','status'=>'active']);
+  ProductVariant::query()->create(['product_id'=>$p->id,'sku'=>'FX-4','label_ar'=>'٥٠',
+   'price'=>'200.00','stock_quantity'=>10,'status'=>'active']);
+  $this->actingAs($this->user('staff'))->put("/admin/products/{$p->id}",
+   $this->productPayload(['status'=>'disabled','sku'=>'FX-4']))->assertForbidden();
+  $this->assertSame('active',$p->fresh()->status); }
  public function test_locale_toggle_flips_direction(): void {
   $this->actingAs($this->user('admin'));
   $this->post('/admin/locale',['locale'=>'en']);
